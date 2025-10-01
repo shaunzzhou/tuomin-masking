@@ -25,7 +25,7 @@ from ..doc_preprocess.core.router import ProcessingRouter
 logger = logging.getLogger(__name__)
 
 # 创建API路由器
-router = APIRouter(prefix = "/api / v1", tags = ["Document Masking API"])
+router = APIRouter(prefix="/api/v1", tags=["Document Masking API"])
 
 # 配置参数
 MAX_FILE_SIZE = int(os.getenv("MAX_FILE_SIZE", 50 * 1024 * 1024))  # 50MB
@@ -55,10 +55,10 @@ def validate_file(file: UploadFile) -> None:
     if not file.filename:
         raise HTTPException(
             status_code=400,
-            detail = ErrorResponse.create_error(
+            detail=ErrorResponse.create_error(
                 ErrorCodes.INVALID_FILE_TYPE,
                 "文件名不能为空",
-                suggestion = "请上传有效的文件"
+                suggestion="请上传有效的文件"
             ).to_dict()
         )
 
@@ -67,11 +67,11 @@ def validate_file(file: UploadFile) -> None:
     if file_ext not in SUPPORTED_EXTENSIONS:
         raise HTTPException(
             status_code=400,
-            detail = ErrorResponse.create_error(
+            detail=ErrorResponse.create_error(
                 ErrorCodes.INVALID_FILE_TYPE,
                 f"不支持的文件类型: {file_ext}",
-                details = f"支持的格式: {', '.join(SUPPORTED_EXTENSIONS)}",
-                suggestion = "请上传支持的文件格式"
+                details=f"支持的格式: {', '.join(SUPPORTED_EXTENSIONS)}",
+                suggestion="请上传支持的文件格式"
             ).to_dict()
         )
 
@@ -94,11 +94,11 @@ async def validate_file_size(file: UploadFile) -> bytes:
     if len(content) > MAX_FILE_SIZE:
         raise HTTPException(
             status_code=413,
-            detail = ErrorResponse.create_error(
+            detail=ErrorResponse.create_error(
                 ErrorCodes.FILE_TOO_LARGE,
                 f"文件过大: {len(content)} bytes",
-                details = f"最大允许大小: {MAX_FILE_SIZE} bytes",
-                suggestion = "请上传较小的文件或联系管理员调整限制"
+                details=f"最大允许大小: {MAX_FILE_SIZE} bytes",
+                suggestion="请上传较小的文件或联系管理员调整限制"
             ).to_dict()
         )
 
@@ -148,10 +148,10 @@ async def mask_document(
         # 记录认证成功和请求开始
         security_logger.log_auth_success(client_ip, api_key[:8] + "...")
         req_logger.log_request_start(
-            client_ip = client_ip,
-            file_name = file.filename,
-            file_size = len(file_content),
-            api_key_prefix = api_key[:8] + "..."
+            client_ip=client_ip,
+            file_name=file.filename,
+            file_size=len(file_content),
+            api_key_prefix=api_key[:8] + "..."
         )
 
         # 2. 解析脱敏选项
@@ -162,11 +162,11 @@ async def mask_document(
             except json.JSONDecodeError:
                 raise HTTPException(
                     status_code=400,
-                    detail = ErrorResponse.create_error(
+                    detail=ErrorResponse.create_error(
                         ErrorCodes.INVALID_API_KEY,
                         "脱敏配置格式错误",
-                        details = "options参数必须是有效的JSON字符串",
-                        suggestion = "请检查JSON格式"
+                        details="options参数必须是有效的JSON字符串",
+                        suggestion="请检查JSON格式"
                     ).to_dict()
                 )
 
@@ -192,10 +192,10 @@ async def mask_document(
 
             req_logger.log_docling_parsing(
                 "end",
-                duration = time.time() - start_time,
-                document_blocks = len(parsed_document.document_blocks),
-                processing_method = parsed_document.document_info.get("processing_method"),
-                text_extraction_confidence = parsed_document.processing_stats.get("text_extraction_confidence")
+                duration=time.time() - start_time,
+                document_blocks=len(parsed_document.document_blocks),
+                processing_method=parsed_document.document_info.get("processing_method"),
+                text_extraction_confidence=parsed_document.processing_stats.get("text_extraction_confidence")
             )
 
             # 5. AI脱敏处理
@@ -208,10 +208,10 @@ async def mask_document(
 
             req_logger.log_ai_masking(
                 "end",
-                duration = time.time() - start_time,
-                entities_found = masking_result.masking_stats.get("total_entities_found"),
-                entities_masked = masking_result.masking_stats.get("total_entities_masked"),
-                entities_by_type = masking_result.masking_stats.get("entities_by_type", {})
+                duration=time.time() - start_time,
+                entities_found=masking_result.masking_stats.get("total_entities_found"),
+                entities_masked=masking_result.masking_stats.get("total_entities_masked"),
+                entities_by_type=masking_result.masking_stats.get("entities_by_type", {})
             )
 
             # 6. 生成输出结果
@@ -224,8 +224,8 @@ async def mask_document(
 
             req_logger.log_result_generation(
                 "end",
-                duration = time.time() - start_time,
-                output_formats = ["markdown", "json", "report"]
+                duration=time.time() - start_time,
+                output_formats=["markdown", "json", "report"]
             )
 
             # 7. 更新文件状态
@@ -234,10 +234,10 @@ async def mask_document(
             # 8. 记录请求成功完成
             req_logger.log_request_end(
                 "success",
-                total_entities_masked = masking_result.masking_stats.get("total_entities_masked")
+                total_entities_masked=masking_result.masking_stats.get("total_entities_masked")
             )
 
-            return JSONResponse(content = api_response.to_dict())
+            return JSONResponse(content=api_response.to_dict())
 
         except Exception as e:
             # 处理失败，立即清理文件
@@ -253,18 +253,18 @@ async def mask_document(
         req_logger.log_error(
             ErrorCodes.UNEXPECTED_ERROR,
             error_msg,
-            component = "mask_document"
+            component="mask_document"
         )
 
-        req_logger.log_request_end("failed", error_message = error_msg)
+        req_logger.log_request_end("failed", error_message=error_msg)
 
         raise HTTPException(
             status_code=500,
-            detail = ErrorResponse.create_error(
+            detail=ErrorResponse.create_error(
                 ErrorCodes.UNEXPECTED_ERROR,
                 "文档处理失败",
-                details = error_msg,
-                suggestion = "请重试或联系技术支持"
+                details=error_msg,
+                suggestion="请重试或联系技术支持"
             ).to_dict()
         )
 
@@ -326,28 +326,28 @@ async def process_masking_with_options(parsed_document, masking_options: Dict[st
         original_block = parsed_document.document_blocks[i]
 
         masked_block = MaskedBlock(
-            block_id = original_block.block_id,
-            block_type = original_block.block_type,
-            processing_type = original_block.processing_type,
-            coordinates = original_block.coordinates,
-            confidence = original_block.confidence,
-            metadata = original_block.metadata,
-            masked_content = content_item.get("content", ""),
-            has_sensitive_data = len(content_item.get("entities", [])) > 0,
-            entities_in_block = [],  # 需要从masking_info中提取
-            original_content = original_block.content
+            block_id=original_block.block_id,
+            block_type=original_block.block_type,
+            processing_type=original_block.processing_type,
+            coordinates=original_block.coordinates,
+            confidence=original_block.confidence,
+            metadata=original_block.metadata,
+            masked_content=content_item.get("content", ""),
+            has_sensitive_data=len(content_item.get("entities", [])) > 0,
+            entities_in_block=[],  # 需要从masking_info中提取
+            original_content=original_block.content
         )
         masked_blocks.append(masked_block)
 
     # 构建脱敏记录
     for entity_id, entity_info in mask_result["masking_info"].items():
         record = MaskingRecord(
-            entity_id = entity_id,
-            entity_type = entity_info.get("entity_type", ""),
-            block_id = entity_info.get("block_id", ""),
-            original_text = entity_info.get("original_text", ""),
-            masked_text = entity_info.get("masked_text", ""),
-            confidence = entity_info.get("confidence", 1.0)
+            entity_id=entity_id,
+            entity_type=entity_info.get("entity_type", ""),
+            block_id=entity_info.get("block_id", ""),
+            original_text=entity_info.get("original_text", ""),
+            masked_text=entity_info.get("masked_text", ""),
+            confidence=entity_info.get("confidence", 1.0)
         )
         masking_records.append(record)
 
@@ -368,11 +368,11 @@ async def process_masking_with_options(parsed_document, masking_options: Dict[st
             masking_stats["entities_by_type"].get(entity_type, 0) + 1
 
     return MaskingResult(
-        success = True,
-        masked_blocks = masked_blocks,
-        masking_records = masking_records,
-        masking_stats = masking_stats,
-        document_info = parsed_document.document_info
+        success=True,
+        masked_blocks=masked_blocks,
+        masking_records=masking_records,
+        masking_stats=masking_stats,
+        document_info=parsed_document.document_info
     )
 
 
@@ -390,7 +390,7 @@ async def generate_api_response(masking_result, file_id: str, file_manager: File
     """
     # 使用输出管理器生成所有输出格式
     from pathlib import Path
-    output_base_dir = Path("data / outputs")
+    output_base_dir = Path("data/outputs")
     output_manager = OutputManager(output_base_dir)
 
     # 获取原始文件信息
@@ -468,19 +468,19 @@ async def generate_api_response(masking_result, file_id: str, file_manager: File
             "expires_in_minutes": file_info["expires_in_seconds"] // 60 if file_info else 0,
             "output_files": output_files,  # 添加生成的文件路径
             "download_urls": {
-                "masked_document": f"/api / v1/download/{file_id}/masked.md",
-                "masking_info": f"/api / v1/download/{file_id}/info.json",
-                "report": f"/api / v1/download/{file_id}/report.txt",
-                "statistics": f"/api / v1/download/{file_id}/statistics.json"
+                "masked_document": f"/api/v1/download/{file_id}/masked.md",
+                "masking_info": f"/api/v1/download/{file_id}/info.json",
+                "report": f"/api/v1/download/{file_id}/report.txt",
+                "statistics": f"/api/v1/download/{file_id}/statistics.json"
             }
         }
     }
 
     return ApiResponse(
-        success = True,
-        message = "文档脱敏成功",
-        data = response_data,
-        warnings = masking_result.warnings
+        success=True,
+        message="文档脱敏成功",
+        data=response_data,
+        warnings=masking_result.warnings
     )
 
 
@@ -500,7 +500,7 @@ async def health_check():
 
     # 检查各组件状态
     status = {
-        "service": "document - masking",
+        "service": "document-masking",
         "status": "healthy",
         "timestamp": time.time(),
         "components": {
