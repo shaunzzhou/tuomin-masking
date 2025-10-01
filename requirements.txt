@@ -1,0 +1,38 @@
+# 文档脱敏工具依赖包
+# 使用 pip install -r requirements.txt 安装
+
+# Web框架
+fastapi>=0.104.0
+uvicorn[standard]>=0.24.0
+python-multipart>=0.0.6
+jinja2>=3.1.2
+aiofiles>=23.2.0
+
+# PDF处理
+magic-pdf>=0.6.0
+PyMuPDF>=1.23.0
+pytesseract>=0.3.10
+Pillow>=10.0.0
+
+# AI模型和NLP
+modelscope>=1.9.0
+transformers>=4.35.0
+torch>=2.0.0
+
+# 数据处理
+numpy>=1.24.0
+pandas>=2.0.0
+regex>=2023.8.8
+
+# 工具库
+python-dotenv>=1.0.0
+pydantic>=2.5.0
+httpx>=0.25.0
+
+# 开发工具（可选）
+pytest>=7.4.0
+pytest-asyncio>=0.21.0
+black>=23.0.0
+isort>=5.12.0
+flake8>=6.0.0
+

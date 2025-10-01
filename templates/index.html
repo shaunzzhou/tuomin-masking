@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>文档脱敏工具</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.7.2/font/bootstrap-icons.css" rel="stylesheet">
+    <style>
+        .upload-area {
+            border: 2px dashed #dee2e6;
+            border-radius: 10px;
+            padding: 40px;
+            text-align: center;
+            transition: all 0.3s ease;
+            cursor: pointer;
+        }
+        .upload-area:hover {
+            border-color: #0d6efd;
+            background-color: #f8f9fa;
+        }
+        .upload-area.dragover {
+            border-color: #0d6efd;
+            background-color: #e7f3ff;
+        }
+        .file-item {
+            border: 1px solid #dee2e6;
+            border-radius: 8px;
+            padding: 15px;
+            margin-bottom: 10px;
+            transition: all 0.3s ease;
+        }
+        .file-item:hover {
+            box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+        }
+        .progress-container {
+            display: none;
+        }
+        .result-container {
+            display: none;
+        }
+    </style>
+</head>
+<body>
+    <div class="container-fluid">
+        <!-- 主内容区 -->
+        <div class="p-4">
+                <h2 class="mb-4">文档敏感信息脱敏系统</h2>
+                
+                <!-- 上传区域 -->
+                <div class="card mb-4">
+                    <div class="card-header">
+                        <h5 class="mb-0">上传文档</h5>
+                    </div>
+                    <div class="card-body">
+                        <div class="upload-area" id="upload-area">
+                            <i class="bi bi-cloud-upload fs-1 text-muted"></i>
+                            <h5 class="mt-3">拖拽PDF文件到此处或点击选择文件</h5>
+                            <p class="text-muted">支持PDF格式，最大50MB</p>
+                            <input type="file" id="file-input" accept=".pdf" style="display: none;">
+                        </div>
+                    </div>
+                </div>
+                
+                <!-- 处理选项 -->
+                <div class="card mb-4">
+                    <div class="card-header">
+                        <h5 class="mb-0">处理选项</h5>
+                    </div>
+                    <div class="card-body">
+                        <div class="row">
+                            <div class="col-md-6">
+                                <div class="d-grid">
+                                    <button class="btn btn-primary btn-lg" onclick="processDocument('mask')" id="mask-btn" disabled>
+                                        <i class="bi bi-eye-slash"></i> 开始脱敏
+                                    </button>
+                                </div>
+                            </div>
+                            <div class="col-md-6">
+                                <div class="d-grid">
+                                    <button class="btn btn-success btn-lg" onclick="processDocument('unmask')" id="unmask-btn" disabled>
+                                        <i class="bi bi-eye"></i> 恢复文档
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                
+                <!-- 进度条 -->
+                <div class="progress-container">
+                    <div class="card">
+                        <div class="card-body">
+                            <h6>处理进度</h6>
+                            <div class="progress mb-2">
+                                <div class="progress-bar progress-bar-striped progress-bar-animated" role="progressbar" style="width: 0%"></div>
+                            </div>
+                            <p class="mb-0" id="progress-text">准备中...</p>
+                        </div>
+                    </div>
+                </div>
+                
+                <!-- 结果显示 -->
+                <div class="result-container">
+                    <div class="card">
+                        <div class="card-header">
+                            <h5 class="mb-0">处理结果</h5>
+                        </div>
+                        <div class="card-body">
+                            <div id="result-content"></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/js/bootstrap.bundle.min.js"></script>
+    <script>
+        let selectedFile = null;
+        
+        // 页面加载完成后初始化
+        document.addEventListener('DOMContentLoaded', function() {
+            setupFileUpload();
+        });
+        
+        // 设置文件上传
+        function setupFileUpload() {
+            const uploadArea = document.getElementById('upload-area');
+            const fileInput = document.getElementById('file-input');
+            
+            // 点击上传区域
+            uploadArea.addEventListener('click', () => fileInput.click());
+            
+            // 文件选择
+            fileInput.addEventListener('change', handleFileSelect);
+            
+            // 拖拽事件
+            uploadArea.addEventListener('dragover', handleDragOver);
+            uploadArea.addEventListener('dragleave', handleDragLeave);
+            uploadArea.addEventListener('drop', handleDrop);
+        }
+        
+        // 处理文件选择
+        function handleFileSelect(event) {
+            const file = event.target.files[0];
+            if (file) {
+                uploadFile(file);
+            }
+        }
+        
+        // 处理拖拽
+        function handleDragOver(event) {
+            event.preventDefault();
+            event.currentTarget.classList.add('dragover');
+        }
+        
+        function handleDragLeave(event) {
+            event.currentTarget.classList.remove('dragover');
+        }
+        
+        function handleDrop(event) {
+            event.preventDefault();
+            event.currentTarget.classList.remove('dragover');
+            
+            const files = event.dataTransfer.files;
+            if (files.length > 0) {
+                uploadFile(files[0]);
+            }
+        }
+        
+        // 上传文件
+        async function uploadFile(file) {
+            if (!file.name.toLowerCase().endsWith('.pdf')) {
+                alert('请选择PDF文件');
+                return;
+            }
+            
+            const formData = new FormData();
+            formData.append('file', file);
+            
+            try {
+                showProgress('正在上传文件...', 20);
+                
+                const response = await fetch('/upload', {
+                    method: 'POST',
+                    body: formData
+                });
+                
+                const result = await response.json();
+                
+                if (result.success) {
+                    selectedFile = result.data.filename;
+                    updateButtons();
+                    showResult('文件上传成功！', 'success');
+                } else {
+                    showResult('文件上传失败: ' + result.message, 'error');
+                }
+            } catch (error) {
+                showResult('文件上传失败: ' + error.message, 'error');
+            } finally {
+                hideProgress();
+            }
+        }
+        
+        // 处理文档
+        async function processDocument(action) {
+            if (!selectedFile) {
+                alert('请先上传文件');
+                return;
+            }
+            
+            const formData = new FormData();
+            formData.append('filename', selectedFile);
+            formData.append('action', action);
+            
+            try {
+                showProgress('正在处理文档...', 50);
+                
+                const response = await fetch('/process', {
+                    method: 'POST',
+                    body: formData
+                });
+                
+                const result = await response.json();
+                
+                if (result.success) {
+                    showResult('文档处理成功！', 'success', result.data);
+                } else {
+                    showResult('文档处理失败: ' + result.message, 'error');
+                }
+            } catch (error) {
+                showResult('文档处理失败: ' + error.message, 'error');
+            } finally {
+                hideProgress();
+            }
+        }
+        
+        // 更新按钮状态
+        function updateButtons() {
+            const maskBtn = document.getElementById('mask-btn');
+            const unmaskBtn = document.getElementById('unmask-btn');
+            
+            if (selectedFile) {
+                maskBtn.disabled = false;
+                unmaskBtn.disabled = false;
+            } else {
+                maskBtn.disabled = true;
+                unmaskBtn.disabled = true;
+            }
+        }
+        
+        // 显示进度
+        function showProgress(text, width) {
+            const progressContainer = document.querySelector('.progress-container');
+            const progressBar = document.querySelector('.progress-bar');
+            const progressText = document.getElementById('progress-text');
+            
+            progressContainer.style.display = 'block';
+            progressBar.style.width = width + '%';
+            progressText.textContent = text;
+        }
+        
+        // 隐藏进度
+        function hideProgress() {
+            const progressContainer = document.querySelector('.progress-container');
+            progressContainer.style.display = 'none';
+        }
+        
+        // 显示结果
+        function showResult(message, type, data = null) {
+            const resultContainer = document.querySelector('.result-container');
+            const resultContent = document.getElementById('result-content');
+            
+            let html = `<div class="alert alert-${type === 'success' ? 'success' : 'danger'}">${message}</div>`;
+            
+            if (data) {
+                html += '<div class="mt-3"><h6>处理结果:</h6><ul class="list-group">';
+                
+                if (data.masked_md_file) {
+                    html += `<li class="list-group-item d-flex justify-content-between align-items-center">
+                        脱敏后的Markdown文件
+                        <a href="/download/${data.masked_md_file.split('/').pop()}" class="btn btn-sm btn-outline-primary">下载</a>
+                    </li>`;
+                }
+                
+                if (data.unmasked_md_file) {
+                    html += `<li class="list-group-item d-flex justify-content-between align-items-center">
+                        恢复后的Markdown文件
+                        <a href="/download/${data.unmasked_md_file.split('/').pop()}" class="btn btn-sm btn-outline-primary">下载</a>
+                    </li>`;
+                }
+                
+                if (data.masking_info_file) {
+                    html += `<li class="list-group-item d-flex justify-content-between align-items-center">
+                        脱敏信息文件
+                        <a href="/download/${data.masking_info_file.split('/').pop()}" class="btn btn-sm btn-outline-primary">下载</a>
+                    </li>`;
+                }
+                
+                if (data.report_file) {
+                    html += `<li class="list-group-item d-flex justify-content-between align-items-center">
+                        脱敏报告
+                        <a href="/download/${data.report_file.split('/').pop()}" class="btn btn-sm btn-outline-primary">下载</a>
+                    </li>`;
+                }
+                
+                if (data.total_entities) {
+                    html += `<li class="list-group-item">
+                        <strong>处理实体数量:</strong> ${data.total_entities}
+                    </li>`;
+                }
+                
+                html += '</ul></div>';
+            }
+            
+            resultContent.innerHTML = html;
+            resultContainer.style.display = 'block';
+        }
+        
+    </script>
+</body>
+</html>

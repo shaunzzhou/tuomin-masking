@@ -1,0 +1,19 @@
+[MASTER]
+# Enable parallel processing for speed
+jobs=4
+# Don't add missing docstrings as errors during initial scanning
+disable=missing-docstring,invalid-name,too-few-public-methods,broad-except
+
+[FORMAT]
+# 100 chars is reasonable line length
+max-line-length=100
+
+[MESSAGES CONTROL]
+# Disable some warnings that might be too noisy for initial scanning
+disable=fixme,line-too-long,too-many-arguments,too-many-instance-attributes
+
+[REPORTS]
+# Set the output format
+output-format=text
+# Don't show the score
+score=no
