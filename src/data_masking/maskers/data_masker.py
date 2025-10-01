@@ -237,32 +237,32 @@ class DataMasker:
             logger.error(f"导出脱敏映射表失败: {str(e)}")
 
 
-if __name__ == "__main__":
-    # 测试代码
-    import sys
+    if __name__ == "__main__":
+        # 测试代码
+        import sys
 
-    if len(sys.argv) != 2:
-        print("用法: python data_masker.py <text>")
-        sys.exit(1)
+        if len(sys.argv) != 2:
+            print("用法: python data_masker.py <text>")
+            sys.exit(1)
 
-    text = sys.argv[1]
+        text = sys.argv[1]
 
-    # 测试数据脱敏器
-    masker = DataMasker()
+        # 测试数据脱敏器
+        masker = DataMasker()
 
-    # 脱敏处理
-    masked_text, masking_info = masker.mask_text(text)
+        # 脱敏处理
+        masked_text, masking_info = masker.mask_text(text)
 
-    print(f"原始文本: {text}")
-    print(f"脱敏文本: {masked_text}")
-    print(f"脱敏信息:")
-    for info in masking_info:
-        print(f"  {info['original_text']} -> {info['masking_token']} ({info['entity_type']})")
+        print(f"原始文本: {text}")
+        print(f"脱敏文本: {masked_text}")
+        print(f"脱敏信息:")
+        for info in masking_info:
+            print(f"  {info['original_text']} -> {info['masking_token']} ({info['entity_type']})")
 
-    # 恢复文本
-    unmasked_text = masker.unmask_text(masked_text)
-    print(f"恢复文本: {unmasked_text}")
+        # 恢复文本
+        unmasked_text = masker.unmask_text(masked_text)
+        print(f"恢复文本: {unmasked_text}")
 
-    # 显示统计信息
-    stats = masker.get_masking_statistics()
-    print(f"统计信息: {stats}")
+        # 显示统计信息
+        stats = masker.get_masking_statistics()
+        print(f"统计信息: {stats}")

@@ -21,7 +21,7 @@ class ImageMaskGenerator:
     def __init__(self):
         """初始化遮挡生成器"""
         self.supported_formats = {'.jpg', '.jpeg', '.png', '.bmp', '.tiff', '.webp'}
-        self.def ault_blur_radius = 15
+        self.default_blur_radius = 15
 
         # 初始化字符级坐标映射器，传递PaddleOCR配置
         paddle_api_url = os.getenv("PADDLE_OCR_API_URL", "http://localhost:8866/predict / ocr_system")
@@ -83,7 +83,7 @@ class ImageMaskGenerator:
                 return {
                     "success": True,
                     "output_path": output_path,
-                    "or iginal_size": image.size,
+                    "original_size": image.size,
                     "masks_applied": len(mask_items),
                     "mask_style": mask_style
                 }
@@ -99,14 +99,14 @@ class ImageMaskGenerator:
     def _apply_character_level_masks(self,
                                    image: Image.Image,
                                    mask_items: List[Dict[str, Any]],
-                                   def ault_style: str) -> Image.Image:
+                                   default_style: str) -> Image.Image:
         """
         应用字符级精确遮挡 - 使用基于文本长度的估算方法
 
         Args:
             image: 原始图像
             mask_items: 遮挡项目列表
-            def ault_style: 默认遮挡样式
+            default_style: 默认遮挡样式
 
         Returns:
             Image.Image: 遮挡后的图像
@@ -137,7 +137,7 @@ class ImageMaskGenerator:
                         x, y = coords.get('x', 0), coords.get('y', 0)
                         width, height = coords.get('width', 0), coords.get('height', 0)
                         result_image = self._apply_single_mask(
-                            result_image, x, y, width, height, def ault_style
+                            result_image, x, y, width, height, default_style
                         )
                 continue
 
@@ -154,7 +154,7 @@ class ImageMaskGenerator:
             masked_entities = []
             for item in items:
                 masked_entities.append({
-                    "or iginal_text": item.get("or iginal_text", ""),
+                    "original_text": item.get("original_text", ""),
                     "entity_type": item.get("entity_type", "unknown")
                 })
 
@@ -173,10 +173,10 @@ class ImageMaskGenerator:
                     width, height = coords["width"], coords["height"]
 
                     result_image = self._apply_single_mask(
-                        result_image, x, y, width, height, def ault_style
+                        result_image, x, y, width, height, default_style
                     )
 
-                    print(f"    🎯 精确遮挡 '{char_coord['or iginal_text']}' 在 ({x:.0f}, {y:.0f}) 尺寸 {width:.0f}×{height:.0f}")
+                    print(f"    🎯 精确遮挡 '{char_coord['original_text']}' 在 ({x:.0f}, {y:.0f}) 尺寸 {width:.0f}×{height:.0f}")
 
             else:
                 print("⚠️ 字符级坐标计算失败，回退到行级遮挡")
@@ -187,7 +187,7 @@ class ImageMaskGenerator:
                         x, y = coords.get('x', 0), coords.get('y', 0)
                         width, height = coords.get('width', 0), coords.get('height', 0)
                         result_image = self._apply_single_mask(
-                            result_image, x, y, width, height, def ault_style
+                            result_image, x, y, width, height, default_style
                         )
 
         return result_image
@@ -209,7 +209,7 @@ class ImageMaskGenerator:
     def _apply_fallback_line_masking(self,
                                    image: Image.Image,
                                    mask_items: List[Dict[str, Any]],
-                                   def ault_style: str) -> Image.Image:
+                                   default_style: str) -> Image.Image:
         """回退到行级遮挡的方法"""
         result_image = image.copy()
 
@@ -221,14 +221,14 @@ class ImageMaskGenerator:
                 x, y = coords.get('x', 0), coords.get('y', 0)
                 width, height = coords.get('width', 0), coords.get('height', 0)
                 result_image = self._apply_single_mask(
-                    result_image, x, y, width, height, def ault_style
+                    result_image, x, y, width, height, default_style
                 )
 
-                print(f"  🎨 行级遮挡 '{item.get('or iginal_text', '')}' 在 ({x:.0f}, {y:.0f}) 尺寸 {width:.0f}×{height:.0f}")
+                print(f"  🎨 行级遮挡 '{item.get('original_text', '')}' 在 ({x:.0f}, {y:.0f}) 尺寸 {width:.0f}×{height:.0f}")
 
         return result_image
 
-    def _group_masks_by_line(self, mask_items: List[Dict[str, Any]]) -> Dict[Tuple[in t, in t, in t, in t], List[Dict]]:
+    def _group_masks_by_line(self, mask_items: List[Dict[str, Any]]) -> Dict[Tuple[int, int, int, int], List[Dict]]:
         """
         按行分组遮挡项目（具有相似y坐标的项目归为一行）
 
@@ -243,10 +243,10 @@ class ImageMaskGenerator:
             if not coords:
                 continue
 
-            x = in t(round(coords.get('x', 0)))
-            y = in t(round(coords.get('y', 0)))
-            width = in t(round(coords.get('width', 0)))
-            height = in t(round(coords.get('height', 0)))
+            x = int(round(coords.get('x', 0)))
+            y = int(round(coords.get('y', 0)))
+            width = int(round(coords.get('width', 0)))
+            height = int(round(coords.get('height', 0)))
 
             # 查找是否已有相近的行
             found_line = None
@@ -266,7 +266,7 @@ class ImageMaskGenerator:
         return line_groups
 
     def _apply_masks(self, image: Image.Image, mask_items: List[Dict[str, Any]],
-                    def ault_style: str) -> Image.Image:
+                    default_style: str) -> Image.Image:
         """在图像上应用所有遮挡"""
 
         # 创建图像副本
@@ -299,7 +299,7 @@ class ImageMaskGenerator:
 
         return result_image
 
-    def _group_masks_by_coordinates(self, mask_items: List[Dict[str, Any]]) -> Dict[Tuple[in t, in t, in t, in t], List[Dict]]:
+    def _group_masks_by_coordinates(self, mask_items: List[Dict[str, Any]]) -> Dict[Tuple[int, int, int, int], List[Dict]]:
         """按坐标分组遮挡项目"""
         groups = {}
 
@@ -309,10 +309,10 @@ class ImageMaskGenerator:
                 continue
 
             # 提取并四舍五入坐标
-            x = in t(round(coords.get('x', 0)))
-            y = in t(round(coords.get('y', 0)))
-            width = in t(round(coords.get('width', 0)))
-            height = in t(round(coords.get('height', 0)))
+            x = int(round(coords.get('x', 0)))
+            y = int(round(coords.get('y', 0)))
+            width = int(round(coords.get('width', 0)))
+            height = int(round(coords.get('height', 0)))
 
             coord_key = (x, y, width, height)
 
@@ -323,7 +323,7 @@ class ImageMaskGenerator:
         return groups
 
     def _validate_coordinates(self, x: float, y: float, width: float, height: float,
-                            image_size: Tuple[in t, in t]) -> bool:
+                            image_size: Tuple[int, int]) -> bool:
         """验证坐标是否有效"""
         img_width, img_height = image_size
 
@@ -362,21 +362,21 @@ class ImageMaskGenerator:
         result = image.copy()
 
         # 提取需要模糊的区域
-        box = (in t(x), in t(y), in t(x + width), in t(y + height))
+        box = (int(x), int(y), int(x + width), int(y + height))
         region = result.crop(box)
 
         # 应用高斯模糊
-        blurred_region = region.filter(ImageFilter.GaussianBlur(radius = self.def ault_blur_radius))
+        blurred_region = region.filter(ImageFilter.GaussianBlur(radius = self.default_blur_radius))
 
         # 将模糊区域粘贴回原图
         result.paste(blurred_region, box)
 
         return result
 
-    def _copy_original_image(self, in put_path: str, output_path: str) -> Dict[str, Any]:
+    def _copy_original_image(self, input_path: str, output_path: str) -> Dict[str, Any]:
         """复制原始图像（无遮挡时）"""
         try:
-            with Image.open(in put_path) as image:
+            with Image.open(input_path) as image:
                 output_dir = os.path.dirname(output_path)
                 os.makedirs(output_dir, exist_ok = True)
                 image.save(output_path, quality=95)
@@ -384,7 +384,7 @@ class ImageMaskGenerator:
             return {
                 "success": True,
                 "output_path": output_path,
-                "or iginal_size": image.size,
+                "original_size": image.size,
                 "masks_applied": 0,
                 "message": "无敏感信息，复制原图"
             }
@@ -424,7 +424,7 @@ class ImageMaskGenerator:
             report_lines.extend([
                 f"### 遮挡 {i}",
                 f"- 实体类型: {item.get('entity_type', 'unknown')}",
-                f"- 原始文本: {item.get('or iginal_text', '')}",
+                f"- 原始文本: {item.get('original_text', '')}",
                 f"- 遮挡位置: ({coords.get('x', 0):.0f}, {coords.get('y', 0):.0f})",
                 f"- 遮挡尺寸: {coords.get('width', 0):.0f} × {coords.get('height', 0):.0f}",
                 f"- 遮挡样式: blur",
@@ -495,7 +495,7 @@ class ImagePostProcessor:
                 output_files["masked_image"]
             )
 
-            with open(output_files["mask_report"], 'w', encoding = 'utf-8') as f:
+            with open(output_files["mask_report"], 'w', encoding='utf-8') as f:
                 f.write(report_content)
 
             print(f"✅ 图像后处理完成")
@@ -507,7 +507,7 @@ class ImagePostProcessor:
                 "output_files": output_files,
                 "processing_stats": {
                     "masks_applied": len(mask_items),
-                    "or iginal_size": mask_result.get("or iginal_size"),
+                    "original_size": mask_result.get("original_size"),
                     "mask_style": mask_result.get("mask_style", "mixed")
                 }
             }

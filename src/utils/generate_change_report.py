@@ -7,8 +7,8 @@
 import sys
 import os
 import json
-from pathlibimport Path
-from datetimeimport datetime
+from pathlib import Path
+from datetime import datetime
 
 #添加项目根目录到Python路径
 sys.path.in sert(0, str(Path(__file__).parent))
@@ -58,7 +58,7 @@ os.makedirs(output_dir, exist_ok = True)
 report_file = os.path.join(output_dir, f"comprehensive_change_report_{change_id}.txt")
 
 try:
-with open(report_file, 'w', encoding = 'utf-8')as f:
+with open(report_file, 'w', encoding='utf-8') as f:
 f.write("脱敏信息综合更改报告\n")
 f.write("="*60+"\n\n")
 
@@ -69,7 +69,7 @@ f.write(f"更改ID:{target_change['change_id']}\n")
 f.write(f"时间戳:{target_change['timestamp']}\n")
 f.write(f"文档名称:{target_change['document_name']}\n")
 f.write(f"更改类型:{target_change['change_type']}\n")
-f.write(f"报告生成时间:{datetime.now().is oformat()}\n\n")
+f.write(f"报告生成时间:{datetime.now().isoformat()}\n\n")
 
 if target_change['change_type'] == 'masking':
 #脱敏统计信息
@@ -78,7 +78,7 @@ f.write("-"*30+"\n")
 stats = target_change['statistics']
 f.write(f"总脱敏实体数:{stats['total_entities']}\n")
 f.write(f"实体类型分布:\n")
-for entity_type, countinstats['entity_types'].items():
+for entity_type, count in stats['entity_types'].items():
 f.write(f"{entity_type}:{count}个\n")
 f.write(f"置信度分布:\n")
 f.write(f"高置信度(≥0.8):{stats['confidence_distribution']['high']}个\n")
@@ -92,17 +92,17 @@ masking_info = target_change['masking_info']
 
 #按实体类型分组
 entity_groups={}
-for in foinmasking_info:
-entity_type = in fo['entity_type']
+for info in masking_info:
+entity_type = info['entity_type']
 if entity_typenotinentity_groups:
 entity_groups[entity_type] = []
-entity_groups[entity_type].append(in fo)
+entity_groups[entity_type].append(info)
 
 for entity_type, entitiesinentity_groups.items():
 f.write(f"\n{entity_type}类型实体({len(entities)}个):\n")
 f.write("-"*40+"\n")
 for i, entityinenumerate(entities,1):
-f.write(f"{i:2d}.原始:{entity['or iginal_text']}\n")
+f.write(f"{i:2d}.原始:{entity['original_text']}\n")
 f.write(f"脱敏:{entity['masking_token']}\n")
 f.write(f"位置:{entity['position'][0]}-{entity['position'][1]}\n")
 f.write(f"置信度:{entity.get('confidence',1.0):.2f}\n\n")
@@ -112,11 +112,11 @@ f.write("内容对比\n")
 f.write("-"*30+"\n")
 f.write("原始内容:\n")
 f.write("-"*20+"\n")
-or iginal_lines = target_change['or iginal_content'].split('\n')
-for i, lineinenumerate(or iginal_lines[:20],1):#显示前20行
+original_lines = target_change['original_content'].split('\n')
+for i, lineinenumerate(original_lines[:20],1):#显示前20行
 f.write(f"{i:2d}:{line}\n")
-if len(or iginal_lines)>20:
-f.write(f"...(还有{len(or iginal_lines)-20}行)\n")
+if len(original_lines)>20:
+f.write(f"...(还有{len(original_lines)-20}行)\n")
 
 f.write("\n脱敏内容:\n")
 f.write("-"*20+"\n")
@@ -129,7 +129,7 @@ f.write(f"...(还有{len(masked_lines)-20}行)\n")
 elif target_change['change_type'] == 'unmasking':
 f.write("恢复详情\n")
 f.write("-"*30+"\n")
-f.write(f"原始更改ID:{target_change['or iginal_change_id']}\n")
+f.write(f"原始更改ID:{target_change['original_change_id']}\n")
 f.write("此记录记录了从脱敏状态恢复到原始状态的过程。\n\n")
 
 f.write("脱敏内容:\n")
@@ -182,7 +182,7 @@ f.write("-定期审查脱敏效果\n")
 print(f"综合更改报告已生成:{report_file}")
 return True
 
-except Exceptionase:
+except Exception as e:
 print(f"生成报告失败:{str(e)}")
 return False
 

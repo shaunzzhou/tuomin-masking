@@ -19,7 +19,7 @@ class CharacterCoordinateMapper:
     """字符级坐标映射器"""
 
     def __init__(self, paddle_api_url: str = None, paddle_api_key: str = None):
-        self.def ault_font_path = None
+        self.default_font_path = None
         self.paddle_api_url = paddle_api_url or os.getenv("PADDLE_OCR_API_URL", "http://localhost:8866/predict / ocr_system")
         self.paddle_api_key = paddle_api_key or os.getenv("PADDLE_OCR_API_KEY", "")
         self._load_default_font()
@@ -39,13 +39,13 @@ class CharacterCoordinateMapper:
             for font_path in font_paths:
                 try:
                     ImageFont.truetype(font_path, 16)
-                    self.def ault_font_path = font_path
-                    logger.in fo(f"使用字体: {font_path}")
+                    self.default_font_path = font_path
+                    logger.info(f"使用字体: {font_path}")
                     break
                 except (OSError, IOError):
                     continue
 
-            if not self.def ault_font_path:
+            if not self.default_font_path:
                 logger.warning("未找到合适的字体，将使用PIL默认字体")
 
         except Exception as e:
@@ -59,7 +59,7 @@ class CharacterCoordinateMapper:
 
         Args:
             image_path: 图像文件路径
-            target_entities: 需要定位的实体列表 [{"or iginal_text": str, "entity_type": str}, ...]
+            target_entities: 需要定位的实体列表 [{"original_text": str, "entity_type": str}, ...]
 
         Returns:
             List[Dict]: 字符级坐标结果
@@ -116,8 +116,8 @@ class CharacterCoordinateMapper:
             debug_dir = os.path.join("data", "debug", "character_detection")
             os.makedirs(debug_dir, exist_ok = True)
             debug_file = os.path.join(debug_dir, f"char_detection_{os.path.basename(image_path)}.json")
-            with open(debug_file, 'w', encoding = 'utf-8') as f:
-                json.dump(char_result, f, ensure_ascii = False, in dent=2)
+            with open(debug_file, 'w', encoding='utf-8') as f:
+                json.dump(char_result, f, ensure_ascii=False, indent=2)
 
             print(f"💾 字符级检测结果已保存: {debug_file}")
 
@@ -178,7 +178,7 @@ class CharacterCoordinateMapper:
 
             # 为每个目标实体查找匹配的字符级坐标
             for entity in target_entities:
-                target_text = entity["or iginal_text"]
+                target_text = entity["original_text"]
                 entity_type = entity["entity_type"]
 
                 # 查找匹配的文本片段
@@ -194,7 +194,7 @@ class CharacterCoordinateMapper:
 
                     results.append({
                         "entity_type": entity_type,
-                        "or iginal_text": target_text,
+                        "original_text": target_text,
                         "detected_text": match["text"],
                         "mask_coordinates": char_bbox,
                         "detection_method": "paddle_character_level",
@@ -284,7 +284,7 @@ class CharacterCoordinateMapper:
                         "text": detected_text,
                         "bbox": bbox,
                         "confidence": match_ratio * 0.9,  # 基于匹配度的置信度
-                        "or iginal_coordinates": coordinates,
+                        "original_coordinates": coordinates,
                         "match_type": match_type,
                         "match_ratio": match_ratio
                     })
@@ -381,7 +381,7 @@ class CharacterCoordinateMapper:
                     draw.rectangle(box, outline = "red", width=3)
 
                     # 在框上方添加标签
-                    label = f"{char_coord['entity_type']}: {char_coord['or iginal_text']}"
+                    label = f"{char_coord['entity_type']}: {char_coord['original_text']}"
                     draw.text((x, max(0, y - 20)), label, fill = "red")
 
                 # 保存可视化图像
@@ -410,7 +410,7 @@ class CharacterCoordinateMapper:
         Args:
             full_text: 完整的行文本
             line_bbox: 整行的边界框 {"x": float, "y": float, "width": float, "height": float}
-            masked_entities: 需要遮挡的实体列表 [{"or iginal_text": str, "entity_type": str}, ...]
+            masked_entities: 需要遮挡的实体列表 [{"original_text": str, "entity_type": str}, ...]
 
         Returns:
             List[Dict]: 每个实体的精确坐标信息
@@ -423,14 +423,14 @@ class CharacterCoordinateMapper:
         try:
             # 查找每个实体在文本中的位置
             for entity in masked_entities:
-                or iginal_text = entity.get("or iginal_text", "").strip()
+                original_text = entity.get("original_text", "").strip()
                 entity_type = entity.get("entity_type", "unknown")
 
-                if not or iginal_text:
+                if not original_text:
                     continue
 
                 # 在完整文本中查找实体位置
-                positions = self._find_text_positions(full_text, or iginal_text)
+                positions = self._find_text_positions(full_text, original_text)
 
                 for start_pos, end_pos in positions:
                     # 计算字符级坐标
@@ -440,7 +440,7 @@ class CharacterCoordinateMapper:
 
                     results.append({
                         "entity_type": entity_type,
-                        "or iginal_text": or iginal_text,
+                        "original_text": original_text,
                         "start_position": start_pos,
                         "end_position": end_pos,
                         "mask_coordinates": char_bbox,
@@ -448,14 +448,14 @@ class CharacterCoordinateMapper:
                         "full_line_bbox": line_bbox
                     })
 
-                    logger.debug(f"计算字符坐标: '{or iginal_text}' 位置 {start_pos}-{end_pos} -> {char_bbox}")
+                    logger.debug(f"计算字符坐标: '{original_text}' 位置 {start_pos}-{end_pos} -> {char_bbox}")
 
         except Exception as e:
             logger.error(f"字符坐标计算失败: {str(e)}")
 
         return results
 
-    def _find_text_positions(self, full_text: str, target_text: str) -> List[Tuple[in t, in t]]:
+    def _find_text_positions(self, full_text: str, target_text: str) -> List[Tuple[int, int]]:
         """
         在完整文本中查找目标文本的所有位置
 
@@ -482,8 +482,8 @@ class CharacterCoordinateMapper:
     def _estimate_character_bbox(self,
                                 full_text: str,
                                 line_bbox: Dict[str, float],
-                                start_pos: in t,
-                                end_pos: in t) -> Dict[str, float]:
+                                start_pos: int,
+                                end_pos: int) -> Dict[str, float]:
         """
         估算字符级边界框坐标
 
@@ -521,7 +521,7 @@ class CharacterCoordinateMapper:
                                               full_text: str,
                                               line_bbox: Dict[str, float],
                                               masked_entities: List[Dict[str, Any]],
-                                              font_size: in t = 16) -> List[Dict[str, Any]]:
+                                              font_size: int = 16) -> List[Dict[str, Any]]:
         """
         使用字体度量计算更精确的字符坐标
 
@@ -537,9 +537,9 @@ class CharacterCoordinateMapper:
         try:
             # 尝试使用字体度量
             font = None
-            if self.def ault_font_path:
+            if self.default_font_path:
                 try:
-                    font = ImageFont.truetype(self.def ault_font_path, font_size)
+                    font = ImageFont.truetype(self.default_font_path, font_size)
                 except Exception:
                     font = ImageFont.load_default()
             else:
@@ -572,13 +572,13 @@ class CharacterCoordinateMapper:
             # 为每个实体计算精确坐标
             results = []
             for entity in masked_entities:
-                or iginal_text = entity.get("or iginal_text", "").strip()
+                original_text = entity.get("original_text", "").strip()
                 entity_type = entity.get("entity_type", "unknown")
 
-                if not or iginal_text:
+                if not original_text:
                     continue
 
-                positions = self._find_text_positions(full_text, or iginal_text)
+                positions = self._find_text_positions(full_text, original_text)
 
                 for start_pos, end_pos in positions:
                     if start_pos >= len(cumulative_positions) or end_pos >= len(cumulative_positions):
@@ -599,7 +599,7 @@ class CharacterCoordinateMapper:
 
                     results.append({
                         "entity_type": entity_type,
-                        "or iginal_text": or iginal_text,
+                        "original_text": original_text,
                         "start_position": start_pos,
                         "end_position": end_pos,
                         "mask_coordinates": char_bbox,
@@ -609,7 +609,7 @@ class CharacterCoordinateMapper:
                         "scale_factor": scale_factor
                     })
 
-                    logger.debug(f"字体度量计算坐标: '{or iginal_text}' -> {char_bbox}")
+                    logger.debug(f"字体度量计算坐标: '{original_text}' -> {char_bbox}")
 
             return results
 

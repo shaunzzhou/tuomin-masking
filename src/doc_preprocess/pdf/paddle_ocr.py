@@ -136,7 +136,7 @@ class PaddleOCRDocumentParser:
             raise Exception(f"PaddleOCR API解析失败: {str(e)}")
 
     async def _call_api_with_retry(self, client: httpx.AsyncClient, url: str,
-                                   headers: Dict, data: Dict) -> httpx.Response:
+                                headers: Dict, data: Dict) -> httpx.Response:
         """带重试的API调用"""
         last_exception = None
 

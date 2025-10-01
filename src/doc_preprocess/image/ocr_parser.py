@@ -22,7 +22,7 @@ class PaddleOCRImageParser:
 
     def __init__(self):
         """初始化PaddleOCR图像解析器"""
-        self.api_url = os.getenv("PADDLE_OCR_API_URL", "https://api.ai.antalpha.com / v1/paddleOCR / ocr")
+        self.api_url = os.getenv("PADDLE_OCR_API_URL", "https://api.ai.antalpha.com/v1/paddleOCR/ocr")
         self.api_key = os.getenv("PADDLE_OCR_API_KEY", os.getenv("DOCLING_API_KEY", ""))
 
         if not self.api_url:
@@ -61,7 +61,7 @@ class PaddleOCRImageParser:
         try:
             # 1. 准备API请求
             async with httpx.AsyncClient(
-                timeout = self.timeout,
+                timeout=self.timeout,
                 follow_redirects = self.follow_redirects
             ) as client:
                 # 读取图像文件
@@ -89,7 +89,7 @@ class PaddleOCRImageParser:
 
                 headers = {
                     "Authorization": f"Bearer {self.api_key}",
-                    "Content - Type": "application / json"
+                    "Content-Type": "application/json"
                 }
 
                 print(f"🖼️ 调用PaddleOCR API处理图像: {os.path.basename(file_path)}")
@@ -123,12 +123,12 @@ class PaddleOCRImageParser:
             # 保存PaddleOCR原始结果到调试目录
             try:
                 debug_dir = os.path.join("data", "debug", "paddle_responses")
-                os.makedirs(debug_dir, exist_ok = True)
+                os.makedirs(debug_dir, exist_ok=True)
 
                 response_debug_file = os.path.join(debug_dir, f"paddle_response_{os.path.basename(file_path)}.json")
                 import json
-                with open(response_debug_file, 'w', encoding = 'utf-8') as f:
-                    json.dump(response_json, f, ensure_ascii = False, indent=2)
+                with open(response_debug_file, 'w', encoding='utf-8') as f:
+                    json.dump(response_json, f, ensure_ascii=False, indent=2)
                 print(f"📝 PaddleOCR HTTP响应已保存: {response_debug_file}")
                 logger.info(f"PaddleOCR HTTP响应已保存: {response_debug_file}")
             except Exception as e:
@@ -138,11 +138,11 @@ class PaddleOCRImageParser:
             try:
                 project_root = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
                 output_dir = os.path.join(project_root, "data", "ocr")
-                os.makedirs(output_dir, exist_ok = True)
+                os.makedirs(output_dir, exist_ok=True)
 
                 paddle_debug_file = os.path.join(output_dir, f"paddle_ocr_image_raw_{os.path.basename(file_path)}.json")
-                with open(paddle_debug_file, 'w', encoding = 'utf-8') as f:
-                    json.dump(response_json, f, ensure_ascii = False, indent=2)
+                with open(paddle_debug_file, 'w', encoding='utf-8') as f:
+                    json.dump(response_json, f, ensure_ascii=False, indent=2)
                 logger.info(f"PaddleOCR图像原始结果已保存: {paddle_debug_file}")
             except Exception as e:
                 logger.warning(f"保存PaddleOCR图像调试文件失败: {str(e)}")
@@ -153,7 +153,7 @@ class PaddleOCRImageParser:
             # 5. 生成坐标调试图像（帮助验证坐标准确性）
             try:
                 debug_output_dir = os.path.join("data", "debug", "ocr_coordinates")
-                os.makedirs(debug_output_dir, exist_ok = True)
+                os.makedirs(debug_output_dir, exist_ok=True)
 
                 # 保持原始图像格式
                 original_ext = Path(file_path).suffix.lower()
@@ -218,7 +218,7 @@ class PaddleOCRImageParser:
         for attempt in range(self.max_retries):
             try:
                 logger.debug(f"PaddleOCR图像API调用尝试 {attempt + 1}/{self.max_retries}")
-                response = await client.post(url, headers = headers, json = data)
+                response = await client.post(url, headers=headers, json=data)
 
                 # 检查重定向状态码
                 if response.status_code in [301, 302, 303, 307, 308]:
@@ -442,7 +442,7 @@ class PaddleOCRImageParser:
             # 尝试简单的健康检查 - 使用HEAD请求
             async with httpx.AsyncClient(
                 timeout=10.0,
-                follow_redirects = True
+                follow_redirects=True
             ) as client:
                 response = await client.head(self.api_url)
                 return response.status_code in [200, 405]  # 405表示方法不允许但服务可用

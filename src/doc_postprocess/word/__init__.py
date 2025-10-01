@@ -2,6 +2,6 @@
 Word输出生成器
 """
 
-from .generatorimport WordGenerator
+from .generator import WordGenerator
 
 __all__ = ['WordGenerator']

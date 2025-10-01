@@ -44,7 +44,7 @@ class FileManager:
         self._running = False
 
     async def save_file_with_ttl(self, file_content: bytes, original_filename: str,
-                                 upload_dir: Path) -> tuple[str, Path]:
+                                upload_dir: Path) -> tuple[str, Path]:
         """
         保存文件并设置TTL
 

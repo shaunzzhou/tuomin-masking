@@ -82,7 +82,7 @@ class DocumentMasker:
                     masked_content_list.append(masked_item)
                     all_masking_info.update(masking_info)
 
-            logger.in fo(f"文档脱敏完成，处理了 {len(all_masking_info)} 个实体")
+            logger.info(f"文档脱敏完成，处理了 {len(all_masking_info)} 个实体")
 
             return {
                 'success': True,
@@ -121,7 +121,7 @@ class DocumentMasker:
             # 创建脱敏后的内容项
             masked_item = item.copy()
             masked_item['content'] = masked_text
-            masked_item['or iginal_content'] = content
+            masked_item['original_content'] = content
             masked_item['has_sensitive_data'] = len(masking_info_list) > 0
             masked_item['mask_regions'] = []  # 文本类不需要遮挡区域
 
@@ -132,7 +132,7 @@ class DocumentMasker:
                 masking_info[entity_id] = {
                     'entity_id': entity_id,
                     'entity_type': entity.get('entity_type', ''),
-                    'or iginal_text': entity.get('or iginal_text', ''),
+                    'original_text': entity.get('original_text', ''),
                     'masked_text': entity.get('masking_token', ''),
                     'position': entity.get('position', (0, 0)),
                     'confidence': entity.get('confidence', 1.0),
@@ -173,7 +173,7 @@ class DocumentMasker:
                 # 创建脱敏后的内容项
                 masked_item = item.copy()
                 masked_item['content'] = content  # 图像类保持原始OCR文本
-                masked_item['or iginal_content'] = content
+                masked_item['original_content'] = content
                 masked_item['has_sensitive_data'] = True
 
                 # 生成遮挡区域（这里是简化实现，实际需要根据坐标计算）
@@ -196,7 +196,7 @@ class DocumentMasker:
                     masking_info[entity_id] = {
                         'entity_id': entity_id,
                         'entity_type': entity.get('entity_type', ''),
-                        'or iginal_text': entity.get('or iginal_text', ''),
+                        'original_text': entity.get('original_text', ''),
                         'masked_text': entity.get('masking_token', ''),
                         'position': entity.get('position', (0, 0)),
                         'confidence': entity.get('confidence', 1.0),
@@ -256,7 +256,7 @@ class DocumentMasker:
                     unmasked_item = item.copy()
                     unmasked_item['content'] = unmasked_content
                     # 移除脱敏相关信息
-                    unmasked_item.pop('or iginal_content', None)
+                    unmasked_item.pop('original_content', None)
                     unmasked_item.pop('masking_info', None)
                     
                     unmasked_content_list.append(unmasked_item)
@@ -265,7 +265,7 @@ class DocumentMasker:
                     # 其他类型的内容直接保留
                     unmasked_content_list.append(item)
             
-            logger.in fo("文档恢复完成")
+            logger.info("文档恢复完成")
             
             return {
                 'success': True,
@@ -382,7 +382,7 @@ class DocumentMasker:
             output_file: 输出文件路径
         """
         try:
-            with open(output_file, 'w', encoding = 'utf-8') as f:
+            with open(output_file, 'w', encoding='utf-8') as f:
                 f.write("脱敏报告\n")
                 f.write("=" * 50 + "\n\n")
                 
@@ -390,62 +390,62 @@ class DocumentMasker:
                 
                 # 按实体类型分组
                 entity_types = {}
-                for in fo in masking_info:
-                    entity_type = in fo['entity_type']
+                for info in masking_info:
+                    entity_type = info['entity_type']
                     if entity_type not in entity_types:
                         entity_types[entity_type] = []
-                    entity_types[entity_type].append(in fo)
+                    entity_types[entity_type].append(info)
                 
                 for entity_type, entities in entity_types.items():
                     f.write(f"{entity_type} 类型实体 ({len(entities)} 个):\n")
                     f.write("-" * 30 + "\n")
                     
                     for entity in entities:
-                        f.write(f"  原始: {entity['or iginal_text']}\n")
+                        f.write(f"  原始: {entity['original_text']}\n")
                         f.write(f"  脱敏: {entity['masking_token']}\n")
                         f.write(f"  位置: {entity['position'][0]}-{entity['position'][1]}\n")
                         f.write(f"  置信度: {entity.get('confidence', 1.0):.2f}\n\n")
             
-            logger.in fo(f"脱敏报告已导出到: {output_file}")
+            logger.info(f"脱敏报告已导出到: {output_file}")
         except Exception as e:
             logger.error(f"导出脱敏报告失败: {str(e)}")
 
 
-if __name__ == "__main__":
-    # 测试代码
-    import sys
+    if __name__ == "__main__":
+        # 测试代码
+        import sys
     
-    if len(sys.argv) != 2:
-        print("用法: python document_masker.py <content_list_json_file > ")
-        sys.exit(1)
+        if len(sys.argv) != 2:
+            print("用法: python document_masker.py <content_list_json_file > ")
+            sys.exit(1)
     
-    import json
+        import json
     
-    content_list_file = sys.argv[1]
+        content_list_file = sys.argv[1]
     
-    try:
-        with open(content_list_file, 'r', encoding = 'utf-8') as f:
-            content_list = json.load(f)
-    except Exception as e:
-        print(f"读取文件失败: {str(e)}")
-        sys.exit(1)
+        try:
+            with open(content_list_file, 'r', encoding='utf-8') as f:
+                content_list = json.load(f)
+        except Exception as e:
+            print(f"读取文件失败: {str(e)}")
+            sys.exit(1)
     
-    # 测试文档脱敏器
-    masker = DocumentMasker()
+        # 测试文档脱敏器
+        masker = DocumentMasker()
     
-    # 脱敏处理
-    result = masker.mask_document(content_list)
+        # 脱敏处理
+        result = masker.mask_document(content_list)
     
-    if result['success']:
-        print("文档脱敏成功!")
-        print(f"处理了 {result['total_entities']} 个实体")
+        if result['success']:
+            print("文档脱敏成功!")
+            print(f"处理了 {result['total_entities']} 个实体")
         
-        # 生成脱敏后的Markdown
-        masked_markdown = masker.generate_masked_markdown(result['masked_content_list'])
-        print(f"脱敏后的Markdown长度: {len(masked_markdown)}")
-        
-        # 显示统计信息
-        stats = masker.get_document_statistics(content_list)
-        print(f"文档统计信息: {stats}")
-    else:
-        print(f"文档脱敏失败: {result['message']}")
+            # 生成脱敏后的Markdown
+            masked_markdown = masker.generate_masked_markdown(result['masked_content_list'])
+            print(f"脱敏后的Markdown长度: {len(masked_markdown)}")
+            
+            # 显示统计信息
+            stats = masker.get_document_statistics(content_list)
+            print(f"文档统计信息: {stats}")
+        else:
+            print(f"文档脱敏失败: {result['message']}")

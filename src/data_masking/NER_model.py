@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 class NERModel:
     """命名实体识别模型类"""
     
-    def __init__(self, model_name: str = "iic / nlp_raner_named - entity - recognition_chinese - base - generic"):
+    def __init__(self, model_name: str = "iic/nlp_raner_named_entity_recognition_chinese_base_generic"):
         """
         初始化NER模型
 
@@ -414,8 +414,8 @@ class NERModel:
             }
 
             # 保存到文件
-            with open(debug_file, 'w', encoding = 'utf-8') as f:
-                json.dump(debug_data, f, ensure_ascii = False, indent=2)
+            with open(debug_file, 'w', encoding='utf-8') as f:
+                json.dump(debug_data, f, ensure_ascii=False, indent=2)
 
             # 控制台提示
             if problematic_entities:
@@ -572,20 +572,20 @@ class CombinedEntityExtractor:
         return all_entities
 
 
-if __name__ == "__main__":
-    # 测试代码
-    import sys
+    if __name__ == "__main__":
+        # 测试代码
+        import sys
     
-    if len(sys.argv) != 2:
-        print("用法: python NER_model.py <text > ")
-        sys.exit(1)
+        if len(sys.argv) != 2:
+            print("用法: python NER_model.py <text > ")
+            sys.exit(1)
     
-    text = sys.argv[1]
+        text = sys.argv[1]
     
-    # 测试组合提取器
-    extractor = CombinedEntityExtractor()
-    entities = extractor.extract_entities(text)
+        # 测试组合提取器
+        extractor = CombinedEntityExtractor()
+        entities = extractor.extract_entities(text)
     
-    print(f"识别出的实体: ")
-    for entity in entities:
-        print(f"  {entity['text']} -> {entity['label']} (位置: {entity['start']}-{entity['end']})")
+        print(f"识别出的实体: ")
+        for entity in entities:
+            print(f"  {entity['text']} -> {entity['label']} (位置: {entity['start']}-{entity['end']})")

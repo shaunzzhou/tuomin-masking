@@ -255,12 +255,12 @@ class MaskingChangeTracker:
             raise
 
 
-if __name__ == "__main__":
-    # 测试代码
-    tracker = MaskingChangeTracker()
+    if __name__ == "__main__":
+        # 测试代码
+        tracker = MaskingChangeTracker()
 
-    # 模拟脱敏更改
-    test_masking_info = [
+        # 模拟脱敏更改
+        test_masking_info = [
         {
             'original_text': '张伟明',
             'masking_token': '__MASKED_name_123456__',
@@ -275,17 +275,17 @@ if __name__ == "__main__":
             'position': (20, 31),
             'confidence': 1.0
         }
-    ]
+        ]
 
-    change_id = tracker.record_masking_changes(
+        change_id = tracker.record_masking_changes(
         "test_document.pdf",
         "原始内容：张伟明13812345678",
         "脱敏内容：__MASKED_name_123456____MASKED_phone_789012__",
         test_masking_info
-    )
+        )
 
-    print(f"记录更改:{change_id}")
+        print(f"记录更改:{change_id}")
 
-    # 生成报告
-    report_file = tracker.generate_change_report(change_id)
-    print(f"生成报告:{report_file}")
+        # 生成报告
+        report_file = tracker.generate_change_report(change_id)
+        print(f"生成报告:{report_file}")
