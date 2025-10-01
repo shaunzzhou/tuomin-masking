@@ -1,8 +1,7 @@
 {
   "permissions": {
     "allow": [
-      "Bash(uv run:*)",
-      "Bash(find src -name \"*.py\" -exec python -c \"\nimport ast\nimport sys\ntry:\n    with open(sys.argv[1], ''r'', encoding=''utf-8'') as f:\n        ast.parse(f.read())\nexcept (SyntaxError, IndentationError) as e:\n    print(f''{sys.argv[1]}: {type(e).__name__}: {e}'')\nexcept Exception as e:\n    print(f''{sys.argv[1]}: {type(e).__name__}: {e}'')\n\" {} ;)"
+      "Bash(git commit:*)"
     ],
     "deny": [],
     "ask": []

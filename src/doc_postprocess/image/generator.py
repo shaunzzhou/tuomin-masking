@@ -32,32 +32,32 @@ class ImageGenerator(BaseDocumentGenerator):
         self,
         masking_result: MaskingResult,
         file_id: str,
-        or iginal_filename: str = None,
+        original_filename: str = None,
         **kwargs
-    ) -> Dict[str, Path]:
+        ) -> Dict[str, Path]:
         """
         生成脱敏图像文件 - 返回MD文件和遮挡后的图片
 
         Args:
             masking_result: 脱敏结果
             file_id: 文件ID
-            or iginal_filename: 原始文件名
+            original_filename: 原始文件名
             **kwargs: 其他参数
 
         Returns:
             Dict[str, Path]: 包含markdown和image文件路径的字典
         """
         print("🎨 开始图像后处理生成...")
-        logger.in fo("开始图像后处理生成...")
+        logger.info("开始图像后处理生成...")
 
         try:
             # 1. 查找原始图像文件
-            or iginal_image_path = self._find_original_image_file(file_id, or iginal_filename)
-            if not or iginal_image_path:
+            original_image_path = self._find_original_image_file(file_id, original_filename)
+            if not original_image_path:
                 logger.error("无法找到原始图像文件")
                 raise FileNotFoundError("无法找到原始图像文件")
 
-            print(f"📁 找到原始图像: {or iginal_image_path}")
+            print(f"📁 找到原始图像: {original_image_path}")
 
             # 2. 准备图像遮挡数据
             image_masking_items = self._prepare_image_masking_data(masking_result)
@@ -69,7 +69,7 @@ class ImageGenerator(BaseDocumentGenerator):
             base_filename = output_file.stem
 
             result = self.postprocessor.process_masked_image(
-                str(or iginal_image_path),
+                str(original_image_path),
                 image_masking_items,
                 str(output_dir),
                 base_filename
@@ -84,7 +84,7 @@ class ImageGenerator(BaseDocumentGenerator):
                 md_file_path = self._generate_markdown_file(masking_result, output_dir, base_filename)
                 print(f"📝 Markdown文件生成完成: {md_file_path}")
 
-                logger.in fo(f"图像后处理完成 - 图像: {masked_image_path}, MD: {md_file_path}")
+                logger.info(f"图像后处理完成 - 图像: {masked_image_path}, MD: {md_file_path}")
 
                 return {
                     "image": masked_image_path,
@@ -156,7 +156,7 @@ class ImageGenerator(BaseDocumentGenerator):
             md_lines.append("")
 
         # 写入文件
-        with open(md_file_path, 'w', encoding = 'utf-8') as f:
+        with open(md_file_path, 'w', encoding='utf-8') as f:
             f.write('\n'.join(md_lines))
 
         return md_file_path
@@ -203,14 +203,14 @@ class ImageGenerator(BaseDocumentGenerator):
         # 生成MD文件
         md_file_path = self._generate_markdown_file(masking_result, output_dir, base_filename)
 
-        logger.in fo(f"降级文件已生成 - 图像: {image_path}, MD: {md_file_path}")
+        logger.info(f"降级文件已生成 - 图像: {image_path}, MD: {md_file_path}")
 
         return {
             "image": image_path,
             "markdown": md_file_path
         }
 
-    def _find_original_image_file(self, file_id: str, or iginal_filename: str = None) -> str:
+    def _find_original_image_file(self, file_id: str, original_filename: str = None) -> str:
         """查找原始图像文件"""
         # 可能的位置
         possible_locations = [
@@ -220,13 +220,13 @@ class ImageGenerator(BaseDocumentGenerator):
             f"data / uploads/{file_id}.jpeg",
         ]
 
-        if or iginal_filename:
+        if original_filename:
             # 尝试按原始文件名查找
             possible_locations.extend([
-                f"data / uploads/{or iginal_filename}",
-                f"data / uploads/{Path(or iginal_filename).stem}",
-                f"data / uploads/{Path(or iginal_filename).stem}.png",
-                f"data / uploads/{Path(or iginal_filename).stem}.jpg",
+                f"data / uploads/{original_filename}",
+                f"data / uploads/{Path(original_filename).stem}",
+                f"data / uploads/{Path(original_filename).stem}.png",
+                f"data / uploads/{Path(original_filename).stem}.jpg",
             ])
 
         # 检查文件是否存在
@@ -247,32 +247,32 @@ class ImageGenerator(BaseDocumentGenerator):
         print(f"🔄 准备图像遮挡数据...")
 
         # 从masked_blocks中恢复content_list格式
-        or iginal_content_list = []
+        original_content_list = []
         for block in masking_result.masked_blocks:
             content_item = {
                 "block_id": block.block_id,
                 "source_type": "image",  # 假设都是图像块
-                "content": block.or iginal_content or ""  # 添加原始文本内容
+                "content": block.original_content or ""  # 添加原始文本内容
             }
 
             # 如果block有坐标信息，添加进去
             if hasattr(block, 'coordinates') and block.coordinates:
                 content_item["coordinates"] = block.coordinates
 
-            or iginal_content_list.append(content_item)
+            original_content_list.append(content_item)
 
             # 调试信息
-            content_preview = (block.or iginal_content or "")[:50]
-            if len(content_preview) < len(block.or iginal_content or ""):
+            content_preview = (block.original_content or "")[:50]
+            if len(content_preview) < len(block.original_content or ""):
                 content_preview += "..."
             print(f"  🔍 恢复块 {block.block_id}: '{content_preview}'")
 
-        print(f"📄 恢复了 {len(or iginal_content_list)} 个内容项，其中包含文本的: {sum(1 for item in or iginal_content_list if item.get('content'))}")
+        print(f"📄 恢复了 {len(original_content_list)} 个内容项，其中包含文本的: {sum(1 for item in original_content_list if item.get('content'))}")
 
         # 使用新的转换器
         return self.masking_converter.convert_masking_result_to_image_items(
             masking_result,
-            or iginal_content_list
+            original_content_list
         )
 
     def _clean_content(self, content: str) -> str:
@@ -281,7 +281,7 @@ class ImageGenerator(BaseDocumentGenerator):
         content = re.sub(r'<[^>]+>', '', content)
         return content.strip()
 
-    def _wrap_text(self, text: str, width: in t):
+    def _wrap_text(self, text: str, width: int):
         """文本换行"""
         words = text.split()
         lines = []

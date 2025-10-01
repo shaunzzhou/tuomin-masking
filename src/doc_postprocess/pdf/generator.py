@@ -22,16 +22,16 @@ class PDFGenerator(BaseDocumentGenerator):
         self,
         masking_result: MaskingResult,
         file_id: str,
-        or iginal_filename: str = None,
+        original_filename: str = None,
         **kwargs
-    ) -> Path:
+        ) -> Path:
         """
         生成PDF文档
 
         Args:
             masking_result: 脱敏结果
             file_id: 文件ID
-            or iginal_filename: 原始文件名
+            original_filename: 原始文件名
             **kwargs: 其他参数
 
         Returns:
@@ -40,7 +40,7 @@ class PDFGenerator(BaseDocumentGenerator):
         from reportlab.lib.pagesizes import A4
         from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
         from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer
-        from reportlab.lib.units import in ch
+        from reportlab.lib.units import inch
         from reportlab.pdfbase import pdfmetrics
         from reportlab.pdfbase.ttfonts import TTFont
         from reportlab.lib.fonts import addMapping
@@ -64,7 +64,7 @@ class PDFGenerator(BaseDocumentGenerator):
         bold_font = 'ChineseFont - Bold' if has_chinese_fonts else 'Helvetica - Bold'
 
         print(f"🔍 使用字体: normal={normal_font}, bold={bold_font}")
-        logger.in fo(f"🔍 使用字体: normal={normal_font}, bold={bold_font}")
+        logger.info(f"🔍 使用字体: normal={normal_font}, bold={bold_font}")
 
         # 创建支持中文的样式
         chinese_normal_style = ParagraphStyle(
@@ -113,7 +113,7 @@ class PDFGenerator(BaseDocumentGenerator):
         # 生成PDF
         doc.build(story)
 
-        logger.in fo(f"PDF文档已生成: {output_file}")
+        logger.info(f"PDF文档已生成: {output_file}")
         return output_file
 
     def _clean_html_content(self, content: str) -> str:
@@ -158,7 +158,7 @@ class PDFGenerator(BaseDocumentGenerator):
                     if os.path.exists(font_path):
                         chinese_font_path = font_path
                         print(f"🔍 找到中文字体: {font_path}")
-                        logger.in fo(f"🔍 找到中文字体: {font_path}")
+                        logger.info(f"🔍 找到中文字体: {font_path}")
                         break
 
             elif system == "Linux":
@@ -190,7 +190,7 @@ class PDFGenerator(BaseDocumentGenerator):
                 # 注册中文字体
                 try:
                     print(f"🔍 尝试注册中文字体: {chinese_font_path}")
-                    logger.in fo(f"🔍 尝试注册中文字体: {chinese_font_path}")
+                    logger.info(f"🔍 尝试注册中文字体: {chinese_font_path}")
 
                     pdfmetrics.registerFont(TTFont('ChineseFont', chinese_font_path))
                     pdfmetrics.registerFont(TTFont('ChineseFont - Bold', chinese_font_path))  # 使用同一字体作为粗体
@@ -200,7 +200,7 @@ class PDFGenerator(BaseDocumentGenerator):
                     addMapping('ChineseFont', 1, 0, 'ChineseFont - Bold')  # bold
 
                     print(f"✅ 成功注册中文字体: {chinese_font_path}")
-                    logger.in fo(f"✅ 成功注册中文字体: {chinese_font_path}")
+                    logger.info(f"✅ 成功注册中文字体: {chinese_font_path}")
                     self._fonts_registered = True
                     self._chinese_font_available = True
                     return

@@ -3,18 +3,18 @@
 负责将脱敏后的内容生成各种格式的文档
 """
 
-from .core.base_generatorimport BaseDocumentGenerator
-from .pdf.generatorimport PDFGenerator
-from .word.generatorimport WordGenerator
-from .image.generatorimport ImageGenerator
-from .core.for mat_detectorimport FormatDetector
-from .core.output_managerimport OutputManager
+from .core.base_generator import BaseDocumentGenerator
+from .pdf.generator import PDFGenerator
+from .word.generator import WordGenerator
+from .image.generator import ImageGenerator
+from .core.format_detector import FormatDetector
+from .core.output_manager import OutputManager
 
 __all__ = [
-'BaseDocumentGenerator',
-'PDFGenerator',
-'WordGenerator',
-'ImageGenerator',
-'FormatDetector',
-'OutputManager'
+    'BaseDocumentGenerator',
+    'PDFGenerator',
+    'WordGenerator',
+    'ImageGenerator',
+    'FormatDetector',
+    'OutputManager'
 ]
