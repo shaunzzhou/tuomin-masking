@@ -4,6 +4,7 @@
 """
 
 import logging
+import os
 import re
 from typing import List, Dict, Any, Tuple
 from modelscope import AutoTokenizer, AutoModelForTokenClassification
@@ -36,7 +37,6 @@ class NERModel:
             logger.info(f"正在加载NER模型: {self.model_name}")
 
             # 设备选择逻辑 - ModelScope支持的设备参数
-            import os
             force_device = os.getenv("TORCH_DEVICE", "auto").lower()
 
             # 调试当前系统设备支持情况
@@ -217,19 +217,19 @@ class NERModel:
 
         try:
             # ModelScope输出通常是字典格式，包含'output'字段
-            if is_instance(model_output, dict) and 'output' in model_output:
+            if isinstance(model_output, dict) and 'output' in model_output:
                 output_data = model_output['output']
             else:
                 output_data = model_output
 
             # 处理不同的输出格式
-            if is_instance(output_data, list):
+            if isinstance(output_data, list):
                 for item in output_data:
-                    if is_instance(item, dict):
+                    if isinstance(item, dict):
                         entity = self._normalize_entity_format(item, original_text)
                         if entity and self._is_valid_entity(entity, original_text):
                             entities.append(entity)
-            elif is_instance(output_data, dict):
+            elif isinstance(output_data, dict):
                 # 如果输出是单个字典，尝试提取实体信息
                 entity = self._normalize_entity_format(output_data, original_text)
                 if entity and self._is_valid_entity(entity, original_text):
@@ -334,7 +334,7 @@ class NERModel:
         unique_entities = []
         
         # 按位置排序
-        entities.sort(key = lambda x: x['start'])
+        entities.sort(key=lambda x: x['start'])
         
         for entity in entities:
             # 创建实体的唯一标识
@@ -362,7 +362,7 @@ class NERModel:
             # 创建调试目录
             project_root = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
             debug_dir = os.path.join(project_root, "data", "debug")
-            os.makedirs(debug_dir, exist_ok = True)
+            os.makedirs(debug_dir, exist_ok=True)
 
             # 生成调试文件名（按时间命名避免覆盖）
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
@@ -378,7 +378,7 @@ class NERModel:
                 for key, value in entity.items():
                     if value is None:
                         cleaned_entity[key] = None
-                    elif is_instance(value, (int, float)):
+                    elif isinstance(value, (int, float)):
                         # 处理可能的NaN或inf值
                         if str(value) in ['nan', 'in f', '-in f']:
                             cleaned_entity[key] = str(value)
@@ -535,13 +535,15 @@ class RegexEntityExtractor:
 class CombinedEntityExtractor:
     """组合实体提取器，结合NER模型和正则表达式"""
     
-    def __init__(self, model_name: str = "iic / nlp_raner_named - entity - recognition_chinese - base - generic"):
+    def __init__(self, model_name: str = None):
         """
         初始化组合提取器
-        
+
         Args:
-            model_name: NER模型名称
+            model_name: NER模型名称，如果不提供则从环境变量读取
         """
+        if model_name is None:
+            model_name = os.getenv("NER_MODEL_NAME", "iic/nlp_raner_named-entity-recognition_chinese-base-generic")
         self.ner_model = NERModel(model_name)
         self.regex_extractor = RegexEntityExtractor()
     
@@ -567,25 +569,25 @@ class CombinedEntityExtractor:
         print(f"🔍 最终结果: NER={len(ner_entities)} + 正则={len(regex_entities)} = 总计{len(all_entities)}")
 
         # 按位置排序
-        all_entities.sort(key = lambda x: x['start'])
+        all_entities.sort(key=lambda x: x['start'])
 
         return all_entities
 
 
-    if __name__ == "__main__":
-        # 测试代码
-        import sys
-    
-        if len(sys.argv) != 2:
-            print("用法: python NER_model.py <text > ")
-            sys.exit(1)
-    
-        text = sys.argv[1]
-    
-        # 测试组合提取器
-        extractor = CombinedEntityExtractor()
-        entities = extractor.extract_entities(text)
-    
-        print(f"识别出的实体: ")
-        for entity in entities:
-            print(f"  {entity['text']} -> {entity['label']} (位置: {entity['start']}-{entity['end']})")
+if __name__ == "__main__":
+    # 测试代码
+    import sys
+
+    if len(sys.argv) != 2:
+        print("用法: python NER_model.py <text>")
+        sys.exit(1)
+
+    text = sys.argv[1]
+
+    # 测试组合提取器
+    extractor = CombinedEntityExtractor()
+    entities = extractor.extract_entities(text)
+
+    print(f"识别出的实体:")
+    for entity in entities:
+        print(f"  {entity['text']} -> {entity['label']} (位置: {entity['start']}-{entity['end']})")
