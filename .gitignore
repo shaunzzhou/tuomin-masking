@@ -68,4 +68,5 @@ masking_map.pkl
 
 # Development files
 debug_*.png
+debug_*.pdf
 *.tmp
