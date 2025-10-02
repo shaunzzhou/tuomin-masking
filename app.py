@@ -109,12 +109,7 @@ if static_dir.exists():
 
 # 注册路由
 app.include_router(api_router)  # API路由
-app.include_router(web_router)  # Web界面路由
-
-@app.get("/")
-async def root():
-    """根路径"""
-    return {"message": "文档脱敏微服务正在运行", "version": "1.0.0"}
+app.include_router(web_router)  # Web界面路由 - includes "/" for HTML interface
 
 @app.get("/health")
 async def health_check():
