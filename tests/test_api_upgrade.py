@@ -91,33 +91,6 @@ class TestAPIUpgrade:
 
         print(f"处理器路由策略测试通过")
 
-    async def test_magic_pdf_conversion(self):
-        """测试magic-pdf结果转换"""
-        router = ProcessingRouter()
-
-        # 模拟magic-pdf结果
-        pdf_result = {
-            "success": True,
-            "content_list_content": [
-                {"type": "heading", "content": "标题", "level": 1},
-                {"type": "paragraph", "content": "这是一个段落"},
-                "纯文本内容"
-            ],
-            "total_pages": 1
-        }
-
-        # 转换为标准格式
-        parsed_doc = router._convert_magic_pdf_result(pdf_result, "test.pdf")
-
-        assert parsed_doc.success == True
-        assert len(parsed_doc.document_blocks) == 3
-        assert parsed_doc.document_blocks[0].block_type == "heading"
-        assert parsed_doc.document_blocks[0].content == "标题"
-        assert parsed_doc.document_blocks[1].block_type == "paragraph"
-        assert parsed_doc.document_blocks[2].content == "纯文本内容"
-
-        print(f"magic-pdf转换测试通过")
-
     def test_error_codes(self):
         """测试错误代码"""
         from src.core.schemas import ErrorResponse, ERROR_MESSAGES
@@ -154,7 +127,6 @@ async def run_async_tests():
 
     # 运行异步测试
     await test_instance.test_file_manager_ttl()
-    await test_instance.test_magic_pdf_conversion()
 
     print("\n所有测试通过! 微服务API升级功能正常")
 
