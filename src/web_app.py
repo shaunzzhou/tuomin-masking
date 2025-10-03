@@ -49,7 +49,7 @@ async def upload_file(request: Request, file: UploadFile = File(...)):
             raise HTTPException(status_code=400, detail="仅支持PDF文件")
 
         # 保存上传的文件
-        upload_dir = Path("uploads")
+        upload_dir = Path("data/uploads")
         upload_dir.mkdir(exist_ok=True)
 
         file_path = upload_dir / file.filename
@@ -85,14 +85,14 @@ async def process_document(
         document_masker = components.document_masker
         
         # 获取上传的文件路径
-        upload_dir = Path("uploads")
+        upload_dir = Path("data/uploads")
         file_path = upload_dir / filename
         
         if not file_path.exists():
             raise HTTPException(status_code=404, detail="文件不存在")
         
         # 创建输出目录
-        output_dir = Path("outputs")
+        output_dir = Path("data/outputs")
         output_dir.mkdir(exist_ok=True)
         
         if action == "mask":
@@ -250,7 +250,7 @@ async def download_file(filename: str):
     """下载处理结果文件"""
     try:
         # 检查输出目录中的文件
-        output_dir = Path("outputs")
+        output_dir = Path("data/outputs")
         file_path = output_dir / filename
         
         if not file_path.exists():

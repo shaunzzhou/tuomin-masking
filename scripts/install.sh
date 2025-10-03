@@ -59,7 +59,7 @@ fi
 
 # 创建必要的目录
 echo "创建项目目录..."
-mkdir -p uploads outputs temp templates static/css static/js
+mkdir -p data/uploads data/outputs temp templates static/css static/js
 
 # 复制环境变量文件
 if [ ! -f ".env" ]; then
