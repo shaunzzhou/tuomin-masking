@@ -11,6 +11,7 @@ from .format_detector import FormatDetector, OutputFormat
 from ..pdf.generator import PDFGenerator
 from ..word.generator import WordGenerator
 from ..image.generator import ImageGenerator
+from ..pptx.generator import PPTXGenerator
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +37,7 @@ class OutputManager:
             OutputFormat.PDF: PDFGenerator(self.output_base_dir),
             OutputFormat.WORD: WordGenerator(self.output_base_dir),
             OutputFormat.IMAGE: ImageGenerator(self.output_base_dir),
+            OutputFormat.PPTX: PPTXGenerator(self.output_base_dir),
         }
 
 
