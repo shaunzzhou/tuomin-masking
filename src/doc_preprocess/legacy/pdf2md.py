@@ -6,7 +6,7 @@ PDF到Markdown转换模块
 import os
 import io
 import logging
-from typing import Dict, List, Tuple, Any
+from typing import Dict, Any
 import fitz  # PyMuPDF
 try:
     import pytesseract
@@ -24,7 +24,7 @@ def pdf_to_markdown_converter(pdf_path: str, output_dir: str = None) -> Dict[str
 
     Args:
         pdf_path: PDF文件路径
-        output_dir: 输出目录，如果为None则使用PDF文件所在目录
+        output_dir: 输出目录, 如果为None则使用PDF文件所在目录
 
     Returns:
         包含md_content和content_list_content的字典

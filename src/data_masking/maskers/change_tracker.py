@@ -25,6 +25,8 @@ class MaskingChangeTracker:
         self.change_log_file = change_log_file
         self.changes = self._load_changes()
 
+
+
     def _load_changes(self) -> List[Dict[str, Any]]:
         """加载更改历史"""
         try:
@@ -36,6 +38,8 @@ class MaskingChangeTracker:
             logger.error(f"加载更改历史失败:{str(e)}")
             return []
 
+
+
     def _save_changes(self):
         """保存更改历史"""
         try:
@@ -44,9 +48,16 @@ class MaskingChangeTracker:
         except Exception as e:
             logger.error(f"保存更改历史失败:{str(e)}")
 
-    def record_masking_changes(self, document_name: str, original_content: str,
-                              masked_content: str, masking_info: List[Dict[str, Any]],
-                              change_type: str = "masking") -> str:
+
+
+    def record_masking_changes(
+        self, 
+        document_name: str, 
+        original_content: str,
+        masked_content: str, 
+        masking_info: List[Dict[str, Any]],
+        change_type: str = "masking"
+    ) -> str:
         """
         记录脱敏更改
 
@@ -79,37 +90,7 @@ class MaskingChangeTracker:
         logger.info(f"记录脱敏更改:{change_id}")
         return change_id
 
-    def record_unmasking_changes(self, document_name: str, masked_content: str,
-                                unmasked_content: str, change_id: str) -> str:
-        """
-        记录恢复更改
 
-        Args:
-            document_name: 文档名称
-            masked_content: 脱敏后内容
-            unmasked_content: 恢复后内容
-            change_id: 原始更改ID
-
-        Returns:
-            恢复记录ID
-        """
-        unmask_id = f"unmask_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{len(self.changes)}"
-
-        change_record = {
-            'change_id': unmask_id,
-            'timestamp': datetime.now().isoformat(),
-            'document_name': document_name,
-            'change_type': 'unmasking',
-            'original_change_id': change_id,
-            'masked_content': masked_content,
-            'unmasked_content': unmasked_content
-        }
-
-        self.changes.append(change_record)
-        self._save_changes()
-
-        logger.info(f"记录恢复更改:{unmask_id}")
-        return unmask_id
 
     def _calculate_statistics(self, masking_info: List[Dict[str, Any]]) -> Dict[str, Any]:
         """计算脱敏统计信息"""
@@ -132,6 +113,8 @@ class MaskingChangeTracker:
                 stats['confidence_distribution']['low'] += 1
 
         return stats
+
+
 
     def generate_change_report(self, change_id: str, output_file: str = None) -> str:
         """
@@ -205,8 +188,6 @@ class MaskingChangeTracker:
                 else:
                     f.write("脱敏内容:\n")
                     f.write(change_record['masked_content'][:500] + "...\n\n")
-                    f.write("恢复内容:\n")
-                    f.write(change_record['unmasked_content'][:500] + "...\n")
 
             logger.info(f"更改报告已生成:{output_file}")
             return output_file
@@ -215,12 +196,14 @@ class MaskingChangeTracker:
             logger.error(f"生成更改报告失败:{str(e)}")
             raise
 
+
+
     def get_change_history(self, document_name: str = None) -> List[Dict[str, Any]]:
         """
         获取更改历史
 
         Args:
-            document_name: 文档名称，如果为None则返回所有更改
+            document_name: 文档名称, 如果为None则返回所有更改
 
         Returns:
             更改历史列表
@@ -228,6 +211,8 @@ class MaskingChangeTracker:
         if document_name:
             return [change for change in self.changes if change['document_name'] == document_name]
         return self.changes
+
+
 
     def export_change_log(self, output_file: str = None) -> str:
         """

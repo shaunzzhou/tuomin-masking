@@ -156,36 +156,7 @@ class DataMasker:
         logger.info(f"文本脱敏完成，处理了{len(masking_info)}个实体")
         return masked_text, masking_info
 
-    def unmask_text(self, masked_text: str) -> str:
-        """
-        恢复脱敏文本
 
-        Args:
-            masked_text: 脱敏后的文本
-
-        Returns:
-            恢复后的原始文本
-        """
-        if not masked_text:
-            return masked_text
-
-        # 创建反向映射表
-        reverse_mapping = {v: k for k, v in self.masking_map.items()}
-
-        # 查找所有脱敏标记
-        masking_pattern = r'__MASKED_\w+_\w+__'
-        matches = list(re.finditer(masking_pattern, masked_text))
-
-        # 从后往前替换，避免位置偏移问题
-        unmasked_text = masked_text
-        for match in reversed(matches):
-            masking_token = match.group()
-            if masking_token in reverse_mapping:
-                original_text = reverse_mapping[masking_token]
-                unmasked_text = unmasked_text[:match.start()] + original_text + unmasked_text[match.end():]
-
-        logger.info(f"文本恢复完成，处理了{len(matches)}个脱敏标记")
-        return unmasked_text
 
     def get_masking_statistics(self) -> Dict[str, Any]:
         """
@@ -259,9 +230,6 @@ class DataMasker:
         for info in masking_info:
             print(f"  {info['original_text']} -> {info['masking_token']} ({info['entity_type']})")
 
-        # 恢复文本
-        unmasked_text = masker.unmask_text(masked_text)
-        print(f"恢复文本: {unmasked_text}")
 
         # 显示统计信息
         stats = masker.get_masking_statistics()

@@ -8,10 +8,9 @@ import httpx
 import asyncio
 import logging
 import base64
-from typing import Dict, Any, List, Optional
-from pathlib import Path
+from typing import Dict, Any
 
-from ...core.schemas import ParsedDocument, DocumentBlock, ErrorCodes, ErrorResponse
+from ...core.schemas import ParsedDocument, DocumentBlock
 
 logger = logging.getLogger(__name__)
 
@@ -21,8 +20,8 @@ class PaddleOCRDocumentParser:
 
     def __init__(self):
         """初始化PaddleOCR API客户端"""
-        self.api_url = os.getenv("PADDLE_OCR_API_URL", "https://api.ai.antalpha.com/paddleOCR/ocr")
-        self.api_key = os.getenv("PADDLE_OCR_API_KEY", os.getenv("DOCLING_API_KEY", ""))
+        self.api_url = os.getenv("PADDLE_OCR_API_URL")
+        self.api_key = os.getenv("PADDLE_OCR_API_KEY")
 
         if not self.api_url:
             logger.warning("PADDLE_OCR_API_URL环境变量未设置")
@@ -32,6 +31,8 @@ class PaddleOCRDocumentParser:
         self.timeout = httpx.Timeout(300.0)  # 5分钟超时
         self.max_retries = 3
         self.follow_redirects = True
+
+
 
     async def parse_document(self, file_path: str) -> ParsedDocument:
         """
@@ -44,7 +45,7 @@ class PaddleOCRDocumentParser:
             ParsedDocument: 标准化解析结果
         """
         if not self.api_url or not self.api_key:
-            raise Exception("PaddleOCR API配置不完整，请检查PADDLE_OCR_API_URL和PADDLE_OCR_API_KEY环境变量")
+            raise Exception("PaddleOCR API配置不完整, 请检查PADDLE_OCR_API_URL和PADDLE_OCR_API_KEY环境变量")
 
         try:
             # 1. 准备API请求
@@ -127,7 +128,7 @@ class PaddleOCRDocumentParser:
 
         except httpx.TimeoutException:
             logger.error("PaddleOCR API调用超时")
-            raise Exception("PaddleOCR API调用超时，请检查网络连接或增加超时时间")
+            raise Exception("PaddleOCR API调用超时, 请检查网络连接或增加超时时间")
         except FileNotFoundError as e:
             logger.error(f"文件不存在: {str(e)}")
             raise
@@ -135,8 +136,9 @@ class PaddleOCRDocumentParser:
             logger.error(f"PaddleOCR API解析失败: {str(e)}")
             raise Exception(f"PaddleOCR API解析失败: {str(e)}")
 
-    async def _call_api_with_retry(self, client: httpx.AsyncClient, url: str,
-                                headers: Dict, data: Dict) -> httpx.Response:
+
+
+    async def _call_api_with_retry(self, client: httpx.AsyncClient, url: str, headers: Dict, data: Dict) -> httpx.Response:
         """带重试的API调用"""
         last_exception = None
 
@@ -147,7 +149,7 @@ class PaddleOCRDocumentParser:
 
                 # 检查重定向状态码
                 if response.status_code in [301, 302, 303, 307, 308]:
-                    logger.warning(f"API返回重定向状态码 {response.status_code}，可能需要检查API端点")
+                    logger.warning(f"API返回重定向状态码 {response.status_code}, 可能需要检查API端点")
                     if attempt < self.max_retries - 1:
                         wait_time = 2 ** attempt
                         logger.warning(f"重定向错误，{wait_time}秒后重试")
@@ -158,7 +160,7 @@ class PaddleOCRDocumentParser:
                 if response.status_code >= 500:
                     if attempt < self.max_retries - 1:
                         wait_time = 2 ** attempt  # 指数退避
-                        logger.warning(f"服务器错误 {response.status_code}，{wait_time}秒后重试")
+                        logger.warning(f"服务器错误 {response.status_code}, {wait_time}秒后重试")
                         await asyncio.sleep(wait_time)
                         continue
 
@@ -177,6 +179,8 @@ class PaddleOCRDocumentParser:
             raise last_exception
         else:
             raise Exception("API调用重试失败")
+
+
 
     def _convert_paddle_result_to_parsed_document(self, paddle_result: Dict[str, Any], file_path: str) -> ParsedDocument:
         """
@@ -293,6 +297,8 @@ class PaddleOCRDocumentParser:
             logger.error(f"转换PaddleOCR结果失败: {str(e)}")
             raise Exception(f"转换解析结果失败: {str(e)}")
 
+
+
     async def check_health(self) -> bool:
         """检查PaddleOCR API服务状态"""
         if not self.api_url:
@@ -310,6 +316,8 @@ class PaddleOCRDocumentParser:
         except Exception as e:
             logger.warning(f"PaddleOCR API健康检查失败: {str(e)}")
             return False
+
+
 
     def validate_config(self) -> bool:
         """验证PaddleOCR API配置"""

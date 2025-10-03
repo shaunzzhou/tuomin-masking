@@ -4,7 +4,7 @@
 
 import logging
 from pathlib import Path
-from typing import Dict, Any, Optional
+from typing import Dict, Any
 
 from src.core.schemas import MaskingResult
 from .format_detector import FormatDetector, OutputFormat
@@ -37,6 +37,8 @@ class OutputManager:
             OutputFormat.WORD: WordGenerator(self.output_base_dir),
             OutputFormat.IMAGE: ImageGenerator(self.output_base_dir),
         }
+
+
 
     def generate_outputs(
         self,
@@ -119,12 +121,16 @@ class OutputManager:
             logger.error(f"输出生成失败:{str(e)}")
             raise
 
+
+
     def _has_image_content(self, masking_result: MaskingResult) -> bool:
         """检查是否包含图像内容"""
         return any(
             getattr(block, 'processing_type', 'text') == 'image'
             for block in masking_result.masked_blocks
         )
+
+
 
     def get_supported_formats(self) -> list:
         """获取支持的输出格式列表"""

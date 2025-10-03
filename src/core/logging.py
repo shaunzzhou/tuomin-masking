@@ -27,6 +27,8 @@ class RequestLogger:
         self.start_time = time.time()
         self.stage_times: Dict[str, float] = {}
 
+
+
     def log_stage(self, stage: str, status: str = "start", **kwargs):
         """
         记录处理环节
@@ -65,41 +67,62 @@ class RequestLogger:
         else:
             self.logger.info(f"{event}:{json.dumps(log_data, ensure_ascii=False)}")
 
+
+
     def log_request_start(self, client_ip: str, file_name: str, file_size: int, **kwargs):
         """记录请求开始"""
-        self.log_stage("request", "start",
-                      client_ip=client_ip,
-                      file_name=file_name,
-                      file_size=file_size,
-                      **kwargs)
+        self.log_stage(
+            "request",
+            "start",
+            client_ip=client_ip,
+            file_name=file_name,
+            file_size=file_size,
+            **kwargs
+        )
+
+
 
     def log_request_end(self, status: str, **kwargs):
         """记录请求结束"""
         total_duration = time.time() - self.start_time
-        self.log_stage("request", "end",
-                      total_duration=round(total_duration, 3),
-                      final_status=status,
-                      **kwargs)
+        self.log_stage(
+            "request",
+            "end",
+            total_duration=round(total_duration, 3),
+            final_status=status,
+            **kwargs
+        )
+
+
 
     def log_docling_parsing(self, status: str, **kwargs):
         """记录Docling解析"""
         self.log_stage("docling_parsing", status, **kwargs)
 
+
+
     def log_ai_masking(self, status: str, **kwargs):
         """记录AI脱敏"""
         self.log_stage("ai_masking", status, **kwargs)
+
+
 
     def log_result_generation(self, status: str, **kwargs):
         """记录结果生成"""
         self.log_stage("result_generation", status, **kwargs)
 
+
+
     def log_error(self, error_code: str, error_msg: str, component: str = "", **kwargs):
         """记录错误信息"""
-        self.log_stage("error", "failed",
-                      error_code=error_code,
-                      error_message=error_msg,
-                      component=component,
-                      **kwargs)
+        self.log_stage(
+            "error",
+            "failed",
+            error_code=error_code,
+            error_message=error_msg,
+            component=component,
+            **kwargs
+        )
 
 
 class FileCleanupLogger:
@@ -107,6 +130,8 @@ class FileCleanupLogger:
 
     def __init__(self):
         self.logger = logging.getLogger('file_cleanup')
+
+
 
     def log_cleanup_task(self, files_scanned: int, files_expired: int,
                         files_deleted: int, cleanup_duration: float, errors: int = 0):
@@ -121,6 +146,8 @@ class FileCleanupLogger:
         }
         self.logger.info(f"cleanup_task:{json.dumps(log_data, ensure_ascii=False)}")
 
+
+
     def log_file_deleted(self, file_id: str, reason: str, file_age: int):
         """记录文件删除"""
         log_data = {
@@ -130,6 +157,8 @@ class FileCleanupLogger:
             "file_age": file_age  # 秒
         }
         self.logger.info(f"file_deleted:{json.dumps(log_data, ensure_ascii=False)}")
+
+
 
     def log_cleanup_error(self, file_id: str, error_msg: str):
         """记录清理错误"""
@@ -147,6 +176,8 @@ class SecurityLogger:
     def __init__(self):
         self.logger = logging.getLogger('security')
 
+
+
     def log_suspicious_activity(self, client_ip: str, reason: str, details: str, action: str):
         """记录可疑活动"""
         log_data = {
@@ -158,6 +189,8 @@ class SecurityLogger:
         }
         self.logger.warning(f"suspicious_activity:{json.dumps(log_data, ensure_ascii=False)}")
 
+
+
     def log_auth_failure(self, client_ip: str, api_key_prefix: str, reason: str):
         """记录认证失败"""
         log_data = {
@@ -168,6 +201,8 @@ class SecurityLogger:
         }
         self.logger.warning(f"auth_failure:{json.dumps(log_data, ensure_ascii=False)}")
 
+
+
     def log_auth_success(self, client_ip: str, api_key_prefix: str):
         """记录认证成功"""
         log_data = {
@@ -176,6 +211,7 @@ class SecurityLogger:
             "api_key_prefix": api_key_prefix
         }
         self.logger.info(f"auth_success:{json.dumps(log_data, ensure_ascii=False)}")
+
 
 
 def setup_logging(log_level: str = "INFO", log_file: Optional[str] = None):
@@ -219,9 +255,11 @@ def setup_logging(log_level: str = "INFO", log_file: Optional[str] = None):
     print(f"日志系统已配置，级别:{log_level}, 文件:{log_file or '控制台'}")
 
 
+
 def create_request_logger(request_id: Optional[str] = None) -> RequestLogger:
     """创建请求日志记录器的工厂函数"""
     return RequestLogger(request_id)
+
 
 
 def create_cleanup_logger() -> FileCleanupLogger:
@@ -229,9 +267,11 @@ def create_cleanup_logger() -> FileCleanupLogger:
     return FileCleanupLogger()
 
 
+
 def create_security_logger() -> SecurityLogger:
     """创建安全日志记录器的工厂函数"""
     return SecurityLogger()
+
 
 
 # 全局日志记录器实例

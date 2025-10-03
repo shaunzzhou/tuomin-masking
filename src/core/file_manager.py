@@ -42,6 +42,8 @@ class FileManager:
         self._cleanup_task: Optional[asyncio.Task] = None
         self._running = False
 
+
+
     async def save_file_with_ttl(self, file_content: bytes, original_filename: str,
                                 upload_dir: Path) -> tuple[str, Path]:
         """
@@ -88,11 +90,15 @@ class FileManager:
 
         return file_id, file_path
 
+
+
     async def update_file_status(self, file_id: str, status: str):
         """更新文件状态"""
         if file_id in self.file_metadata:
             self.file_metadata[file_id].status = status
             logger.debug(f"文件状态更新:{file_id}->{status}")
+
+
 
     async def get_file_info(self, file_id: str) -> Optional[Dict[str, Any]]:
         """获取文件信息"""
@@ -113,6 +119,8 @@ class FileManager:
             "is_expired": current_time > metadata.expires_at
         }
 
+
+
     async def start_cleanup_scheduler(self):
         """启动定时清理任务"""
         if self._cleanup_task and not self._cleanup_task.done():
@@ -123,16 +131,7 @@ class FileManager:
         self._cleanup_task = asyncio.create_task(self._cleanup_loop())
         logger.info(f"文件清理调度器启动，清理间隔:{self.cleanup_interval}秒, TTL:{self.ttl_seconds}秒")
 
-    async def stop_cleanup_scheduler(self):
-        """停止定时清理任务"""
-        self._running = False
-        if self._cleanup_task:
-            self._cleanup_task.cancel()
-            try:
-                await self._cleanup_task
-            except asyncio.CancelledError:
-                pass
-        logger.info("文件清理调度器已停止")
+
 
     async def _cleanup_loop(self):
         """清理循环"""
@@ -145,6 +144,8 @@ class FileManager:
             except Exception as e:
                 logger.error(f"清理任务异常:{str(e)}")
                 await asyncio.sleep(self.cleanup_interval)
+
+
 
     async def cleanup_expired_files(self):
         """清理过期文件"""
@@ -181,6 +182,8 @@ class FileManager:
         logger.info(f"清理完成:成功{cleanup_stats['deleted_files']}个, "
                    f"失败{cleanup_stats['failed_files']}个")
 
+
+
     async def secure_delete_file(self, file_id: str):
         """安全删除文件"""
         if file_id not in self.file_metadata:
@@ -200,7 +203,7 @@ class FileManager:
             # 安全删除：用随机数据覆盖文件内容
             file_size = file_path.stat().st_size
             if file_size > 0:
-                with open(file_path, "r + b") as f:
+                with open(file_path, "r+b") as f:
                     # 覆盖3次
                     for _ in range(3):
                         f.seek(0)
@@ -223,6 +226,8 @@ class FileManager:
             logger.error(f"文件删除失败{file_id}:{str(e)}")
             raise
 
+
+
     async def _cleanup_related_files(self, original_filename: str):
         """清理相关的输出文件"""
         try:
@@ -238,7 +243,6 @@ class FileManager:
                 f"{base_name}_masked.md",
                 f"{base_name}_masking_info.json",
                 f"{base_name}_masking_report.txt",
-                f"{base_name}_unmasked.md"
             ]
 
             for pattern in patterns:
@@ -250,17 +254,20 @@ class FileManager:
         except Exception as e:
             logger.warning(f"清理相关文件失败:{str(e)}")
 
+
+
     async def immediate_cleanup(self, file_id: str):
         """立即清理文件（用于处理失败时）"""
         logger.info(f"立即清理文件:{file_id}")
         await self.secure_delete_file(file_id)
 
+
+
     def get_cleanup_statistics(self) -> Dict[str, Any]:
         """获取清理统计信息"""
         current_time = datetime.now().timestamp()
         total_files = len(self.file_metadata)
-        expired_files = sum(1 for m in self.file_metadata.values()
-                           if current_time > m.expires_at)
+        expired_files = sum(1 for m in self.file_metadata.values() if current_time > m.expires_at)
 
         return {
             "total_files": total_files,
