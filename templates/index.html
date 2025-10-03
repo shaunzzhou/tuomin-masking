@@ -69,17 +69,10 @@
                     </div>
                     <div class="card-body">
                         <div class="row">
-                            <div class="col-md-6">
+                            <div class="col-12">
                                 <div class="d-grid">
-                                    <button class="btn btn-primary btn-lg" onclick="processDocument('mask')" id="mask-btn" disabled>
+                                    <button class="btn btn-primary btn-lg" onclick="processDocument()" id="mask-btn" disabled>
                                         <i class="bi bi-eye-slash"></i> 开始脱敏
-                                    </button>
-                                </div>
-                            </div>
-                            <div class="col-md-6">
-                                <div class="d-grid">
-                                    <button class="btn btn-success btn-lg" onclick="processDocument('unmask')" id="unmask-btn" disabled>
-                                        <i class="bi bi-eye"></i> 恢复文档
                                     </button>
                                 </div>
                             </div>
@@ -211,9 +204,7 @@
         // 更新按钮状态
         function updateButtons() {
             const maskBtn = document.getElementById('mask-btn');
-            const unmaskBtn = document.getElementById('unmask-btn');
             maskBtn.disabled = true;
-            unmaskBtn.disabled = true;
         }
         
         // 显示进度

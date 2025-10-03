@@ -44,7 +44,7 @@ def test_imports():
         print("图像处理模块导入成功")
         
         # 测试遗留模块
-        from src.doc_preprocess.legacy.pdf2md import process_pdf_file
+        from src.doc_preprocess.pdf.magic_pdf import process_pdf_file
         print("遗留模块导入成功")
         
         # 测试主模块导入
