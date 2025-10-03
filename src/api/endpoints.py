@@ -184,9 +184,9 @@ async def mask_document(
             req_logger.log_stage("docling_parsing", "start")
             start_time = time.time()
 
-            output_dir = project_root / "data" / "outputs"
+            # output_dir = project_root / "data" / "outputs"
             parsed_document = await processing_router.route_document(
-                str(file_path), str(output_dir)
+                str(file_path)
             )
 
             if not parsed_document.success:
@@ -205,8 +205,7 @@ async def mask_document(
             start_time = time.time()
 
             masking_result = await process_masking_with_options(
-                parsed_document, masking_options
-            )
+                parsed_document)
 
             req_logger.log_ai_masking(
                 "end",
@@ -500,6 +499,12 @@ async def generate_api_response(masking_result, file_id: str, file_manager: File
                 masked_content = f"PDF文件已生成: {file_path}"
                 print(f"📝 PDF文件路径: {file_path}")
                 logger.info(f"📝 PDF文件路径: {file_path}")
+            elif document_type == "word":
+                # Word类型：返回生成文件路径供下载
+                file_path = output_files.get('output_path', output_files['masked_document'])
+                masked_content = f"Word文件已生成: {file_path}"
+                print(f"📝 Word文件路径: {file_path}")
+                logger.info(f"📝 Word文件路径: {file_path}")
             else:
                 # 文本类型：返回markdown内容
                 file_path = output_files.get('output_path', output_files['masked_document'])

@@ -200,7 +200,7 @@ class FileManager:
             # 安全删除：用随机数据覆盖文件内容
             file_size = file_path.stat().st_size
             if file_size > 0:
-                with open(file_path, "r + b") as f:
+                with open(file_path, "r+b") as f:
                     # 覆盖3次
                     for _ in range(3):
                         f.seek(0)
