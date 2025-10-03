@@ -40,7 +40,7 @@ def create_app() -> FastAPI:
     upload_dir.mkdir(parents=True, exist_ok=True)
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    output_manager = OutputManager(output_dir)
+    output_manager = OutputManager(output_dir, upload_dir)
     masking_service = MaskingService(
         file_manager=file_manager,
         document_masker=document_masker,

@@ -265,6 +265,8 @@ class MaskingService:
             masking_result, file_id, original_filename
         )
 
+        download_urls = self._build_download_urls(output_files)
+
         file_info = await self.file_manager.get_file_info(file_id)
         masked_content = ""
         document_type = output_files.get("document_type", "markdown")
@@ -327,12 +329,7 @@ class MaskingService:
                     file_info["expires_in_seconds"] // 60 if file_info else 0
                 ),
                 "output_files": output_files,
-                "download_urls": {
-                    "masked_document": f"/api/v1/download/{file_id}/masked.md",
-                    "masking_info": f"/api/v1/download/{file_id}/info.json",
-                    "report": f"/api/v1/download/{file_id}/report.txt",
-                    "statistics": f"/api/v1/download/{file_id}/statistics.json",
-                },
+                "download_urls": download_urls,
             },
         }
 
@@ -344,3 +341,34 @@ class MaskingService:
         )
 
         return api_response, output_files
+
+    def _build_download_urls(self, output_files: Dict[str, Any]) -> Dict[str, str]:
+        """Construct download URLs scoped to the outputs directory."""
+
+        download_urls: Dict[str, str] = {}
+
+        def register(alias: str, *candidate_keys: str) -> None:
+            for key in candidate_keys:
+                value = output_files.get(key)
+                if not value:
+                    continue
+
+                value_path = Path(value)
+                try:
+                    relative_path = value_path.resolve().relative_to(self.output_dir.resolve())
+                except ValueError:
+                    logger.warning("跳过不可下载的输出文件: %s", value_path)
+                    continue
+
+                download_urls[alias] = f"/download/{relative_path.as_posix()}"
+                return
+
+        register("masked_document", "masked_document_path", "output_path", "masked_document")
+        register("markdown_document", "markdown_document_path", "markdown_document")
+        register("mask_report", "mask_report_path", "mask_report")
+        register("statistics", "statistics_path", "statistics")
+
+        if "mask_report" in download_urls and "report" not in download_urls:
+            download_urls["report"] = download_urls["mask_report"]
+
+        return download_urls
