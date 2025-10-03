@@ -7,7 +7,7 @@ import logging
 import json
 import time
 from datetime import datetime
-from typing import Dict, Any, Optional
+from typing import Dict, Optional
 from pathlib import Path
 import uuid
 
@@ -20,7 +20,7 @@ class RequestLogger:
         初始化请求日志记录器
 
         Args:
-            request_id: 请求ID，如果不提供则自动生成
+            request_id: 请求ID, 如果不提供则自动生成
         """
         self.request_id = request_id or str(uuid.uuid4())
         self.logger = logging.getLogger('masking_service')

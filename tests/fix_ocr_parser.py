@@ -8,7 +8,7 @@ import re
 
 def fix_ocr_parser():
     """修复 ocr_parser.py 文件中的缩进问题"""
-    file_path = "src/doc_preprocess/image/ocr_parser.py"
+    file_path = "../src/doc_preprocess/image/ocr_parser.py"
     
     # 确保文件存在
     if not os.path.exists(file_path):

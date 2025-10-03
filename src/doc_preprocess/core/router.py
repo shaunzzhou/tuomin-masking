@@ -28,7 +28,7 @@ class ProcessingRouter:
         self.confidence_threshold = float(os.getenv("CONFIDENCE_THRESHOLD", "0.8"))
 
         # 选择首选的处理器
-        self.preferred_processor = os.getenv("PREFERRED_PDF_PROCESSOR", "paddle_ocr").lower()  # paddle_ocr, docling, magic_pdf
+        self.preferred_processor = os.getenv("PREFERRED_PDF_PROCESSOR", "paddle_ocr").lower()  # paddle_ocr, docling
 
     async def route_document(self, file_path: str, output_dir: str) -> ParsedDocument:
         """
@@ -89,20 +89,12 @@ class ProcessingRouter:
         Returns:
             ParsedDocument: 处理结果
         """
-        # 根据配置选择首选处理器
-        force_magic_pdf = os.getenv("FORCE_MAGIC_PDF", "false").lower() == "true"
-
-        if force_magic_pdf:
-            logger.info("强制使用magic-pdf处理PDF文件")
-            return await self._process_with_magic_pdf(file_path, output_dir)
 
         # 根据首选处理器进行路由
         if self.preferred_processor == "paddle_ocr":
             return await self._try_paddle_ocr_with_fallback(file_path, output_dir)
         elif self.preferred_processor == "docling":
             return await self._try_docling_with_fallback(file_path, output_dir)
-        else:  # magic_pdf
-            return await self._process_with_magic_pdf(file_path, output_dir)
 
     async def _try_paddle_ocr_with_fallback(self, file_path: str, output_dir: str) -> ParsedDocument:
         """
@@ -131,7 +123,7 @@ class ProcessingRouter:
 
     async def _try_docling_with_fallback(self, file_path: str, output_dir: str) -> ParsedDocument:
         """
-        尝试Docling处理，失败时降级到magic-pdf
+        尝试Docling处理
         """
         try:
             if self.docling_parser.validate_config():
@@ -146,116 +138,12 @@ class ProcessingRouter:
                     logger.info("Docling解析质量满足要求，使用Docling结果")
                     return parsed_doc
                 else:
-                    logger.warning("Docling解析质量不满足要求，降级到magic-pdf")
+                    logger.warning("Docling解析质量不满足要求")
 
         except Exception as e:
-            logger.warning(f"Docling API处理失败，降级到magic-pdf: {str(e)}")
+            logger.warning(f"Docling API处理失败: {str(e)}")
 
-        # 最终降级到magic-pdf处理
-        return await self._process_with_magic_pdf(file_path, output_dir)
 
-    async def _process_with_magic_pdf(self, file_path: str, output_dir: str) -> ParsedDocument:
-        """
-        使用magic-pdf处理PDF
-
-        Args:
-            file_path: PDF文件路径
-            output_dir: 输出目录
-
-        Returns:
-            ParsedDocument: 转换后的标准格式
-        """
-        logger.info("使用magic-pdf处理PDF文件")
-
-        try:
-            # 调用现有的magic-pdf处理函数
-            pdf_result = process_pdf_file(file_path, output_dir)
-
-            if not pdf_result['success']:
-                raise Exception(f"magic-pdf处理失败: {pdf_result['message']}")
-
-            # 转换为标准ParsedDocument格式
-            return self._convert_magic_pdf_result(pdf_result, file_path)
-
-        except Exception as e:
-            logger.error(f"magic-pdf处理失败: {str(e)}")
-            raise
-
-    def _convert_magic_pdf_result(self, pdf_result: Dict[str, Any], file_path: str) -> ParsedDocument:
-        """
-        将magic-pdf结果转换为标准ParsedDocument格式
-
-        Args:
-            pdf_result: magic-pdf处理结果
-            file_path: 原始文件路径
-
-        Returns:
-            ParsedDocument: 标准格式
-        """
-        try:
-            # 获取content_list
-            content_list = pdf_result.get('content_list_content', [])
-
-            # 转换为DocumentBlock列表
-            document_blocks = []
-            for i, content_item in enumerate(content_list):
-                if isinstance(content_item, dict):
-                    block_type = content_item.get('type', 'paragraph')
-                    content = content_item.get('content', '')
-                    level = content_item.get('level', 0)
-                elif isinstance(content_item, str):
-                    # 如果是字符串，当作paragraph处理
-                    block_type = 'paragraph'
-                    content = content_item
-                    level = 0
-                else:
-                    continue
-
-                # 根据内容特征判断处理类型
-                processing_type = self._determine_processing_type_from_content(
-                    content, block_type
-                )
-
-                block = DocumentBlock(
-                    block_id=f"block_{i+1}",
-                    block_type=block_type,
-                    processing_type=processing_type,
-                    content=content,
-                    level=level,
-                    confidence=0.7,  # magic-pdf默认置信度
-                    metadata={
-                        "source": "magic-pdf",
-                        "original_index": i
-                    }
-                )
-                document_blocks.append(block)
-
-            # 构建文档信息
-            document_info = {
-                "total_pages": pdf_result.get('total_pages', 1),
-                "file_type": "pdf",
-                "processing_method": "magic_pdf",
-                "original_filename": os.path.basename(file_path)
-            }
-
-            # 构建处理统计
-            processing_stats = {
-                "total_blocks": len(document_blocks),
-                "parse_duration": 0.0,  # magic-pdf不提供时间统计
-                "text_extraction_confidence": 0.7  # 默认置信度
-            }
-
-            return ParsedDocument(
-                success=True,
-                document_blocks=document_blocks,
-                document_info=document_info,
-                processing_stats=processing_stats,
-                warnings=[]
-            )
-
-        except Exception as e:
-            logger.error(f"转换magic-pdf结果失败: {str(e)}")
-            raise Exception(f"转换处理结果失败: {str(e)}")
 
     def _determine_processing_type_from_content(self, content: str, block_type: str) -> str:
         """
@@ -510,8 +398,8 @@ class ProcessingRouter:
         }
 
         if file_type == "pdf":
-            strategy["recommended_processor"] = "docling" if strategy["docling_available"] else "magic_pdf"
-            strategy["fallback_processor"] = "magic_pdf"
+            strategy["recommended_processor"] = "paddle_ocr" if strategy["docling_available"] else "docling"
+            strategy["fallback_processor"] = "docling"
         elif file_type == "image":
             strategy["recommended_processor"] = "paddle_ocr_image" if strategy["paddle_ocr_image_available"] else "paddle_ocr"
             strategy["fallback_processor"] = "paddle_ocr" if strategy["paddle_ocr_available"] else "image_fallback"

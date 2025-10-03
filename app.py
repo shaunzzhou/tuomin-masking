@@ -60,7 +60,7 @@ class AppComponents:
             # 跳过健康检查，因为文件处理API不支持HEAD请求
             logger.info("ℹ️ 跳过Docling健康检查（文件处理API不支持HEAD请求）")
         else:
-            logger.warning(" Docling配置无效，将使用magic-pdf作为备用")
+            logger.warning(" Docling配置无效")
 
         logger.info(" 所有应用组件初始化完成")
         logger.info(f"ℹ️ 当前PDF处理器优先级: {os.getenv('PREFERRED_PDF_PROCESSOR', 'paddle_ocr')}")
@@ -109,12 +109,7 @@ if static_dir.exists():
 
 # 注册路由
 app.include_router(api_router)  # API路由
-app.include_router(web_router)  # Web界面路由
-
-@app.get("/")
-async def root():
-    """根路径"""
-    return {"message": "文档脱敏微服务正在运行", "version": "1.0.0"}
+app.include_router(web_router)  # Web界面路由 - includes "/" for HTML interface
 
 @app.get("/health")
 async def health_check():

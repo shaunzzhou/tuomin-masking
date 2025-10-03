@@ -103,7 +103,7 @@ uv run flake8 src/ tests/
 
 ### Technology Stack
 - **Backend**: FastAPI, Python 3.9+
-- **PDF Processing**: magic-pdf, PyMuPDF
+- **PDF Processing**: PyMuPDF
 - **AI/ML**: transformers, torch, modelscope
 - **Package Manager**: uv (preferred over pip)
 - **Templates**: Jinja2 for web interface

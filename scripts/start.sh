@@ -61,4 +61,4 @@ echo "访问地址: http://localhost:8000"
 echo "按Ctrl+C停止服务器"
 echo "代码修改后会自动重载"
 
-cd /Users/nigelleong/Downloads/tuomin && uv run python src/main.py web --host 0.0.0.0 --port 8000 --debug
+uv run python src/main.py web --host 0.0.0.0 --port 8000 --debug
