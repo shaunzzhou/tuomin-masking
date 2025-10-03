@@ -9,12 +9,20 @@ import os
 from pathlib import Path
 from dotenv import load_dotenv
 
-# 添加项目路径到sys.path
-sys.path.insert(0, '/Users/nigelleong/Downloads/tuomin')
+from dev_scripts._paths import (
+    PROJECT_ROOT,
+    DATA_DIR,
+    SAMPLES_DIR,
+    DEV_OUTPUT_DIR,
+    DEBUG_DIR,
+    UPLOADS_DIR,
+)
 
-# 加载环境变量
-env_path = Path('/Users/nigelleong/Downloads/tuomin') / '.env'
-load_dotenv(env_path)
+sys.path.insert(0, str(PROJECT_ROOT))
+
+env_path = PROJECT_ROOT / '.env'
+if env_path.exists():
+    load_dotenv(env_path)
 
 from src.doc_preprocess.image.ocr_parser import PaddleOCRImageParser
 from src.doc_preprocess.image.masking_converter import ImageToMaskingConverter
@@ -26,8 +34,8 @@ async def test_complete_image_pipeline():
     """测试完整的图像处理流程：OCR→脱敏→图像遮挡"""
     
     # 测试图像文件
-    image_path = "/Users/nigelleong/Downloads/tuomin/debug_page_1.png"
-    output_dir = "/Users/nigelleong/Downloads/tuomin/data/masked_output"
+    image_path = str(SAMPLES_DIR / "debug_page_1.png")
+    output_dir = str(DEV_OUTPUT_DIR)
     
     print("完整图像脱敏流程测试")
     print("=" * 80)

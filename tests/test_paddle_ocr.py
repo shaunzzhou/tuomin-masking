@@ -8,7 +8,9 @@ import base64
 import json
 import asyncio
 import os
+from pathlib import Path
 
+from dev_scripts._paths import SAMPLES_DIR, DEBUG_DIR
 
 async def test_paddle_ocr_api():
     """Test PaddleOCR API with the debug PDF file"""
@@ -20,12 +22,12 @@ async def test_paddle_ocr_api():
     # Test both PDF and PNG files
     test_files = [
         {
-            "path": "/Users/nigelleong/Downloads/tuomin/debug_page_1.pdf",
+            "path": str(SAMPLES_DIR / "debug_page_1.pdf"),
             "fileType": 0,  # PDF
             "name": "PDF",
         },
         {
-            "path": "/Users/nigelleong/Downloads/tuomin/debug_page_1.png",
+            "path": str(SAMPLES_DIR / "debug_page_1.png"),
             "fileType": 1,  # Image
             "name": "PNG",
         },
@@ -81,7 +83,7 @@ async def test_paddle_ocr_api():
                     print(f"Top-level keys: {list(result.keys())}")
 
                     # 保存结果到文件
-                    output_file = f"/Users/nigelleong/Downloads/tuomin/paddle_ocr_{file_name.lower()}_result.json"
+                    output_file = str((DEBUG_DIR / f"paddle_ocr_{file_name.lower()}_result.json").resolve())
                     with open(output_file, "w", encoding="utf-8") as f:
                         json.dump(result, f, ensure_ascii=False, indent=2)
                     print(f"{file_name} result saved to: {output_file}")

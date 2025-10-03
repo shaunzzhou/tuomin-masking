@@ -11,11 +11,19 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 # 添加项目路径到sys.path
-sys.path.insert(0, '/Users/nigelleong/Downloads/tuomin')
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PROJECT_ROOT))
 
 # 加载环境变量
-env_path = Path('/Users/nigelleong/Downloads/tuomin') / '.env'
+env_path = PROJECT_ROOT / '.env'
 load_dotenv(env_path)
+
+DATA_DIR = PROJECT_ROOT / "data"
+SAMPLES_DIR = DATA_DIR / "samples"
+DEV_OUTPUT_DIR = DATA_DIR / "dev_outputs"
+DEBUG_DIR = DATA_DIR / "debug"
+DEV_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+DEBUG_DIR.mkdir(parents=True, exist_ok=True)
 
 from src.doc_preprocess.image.ocr_parser import PaddleOCRImageParser
 from src.doc_preprocess.image.masking_converter import ImageToMaskingConverter
@@ -26,7 +34,7 @@ async def test_end_to_end_with_real_masking():
     """测试完整的端到端流程，包括真实的脱敏处理"""
     
     # 测试图像文件
-    image_path = "/Users/nigelleong/Downloads/tuomin/debug_page_1.png"
+    image_path = str(SAMPLES_DIR / "debug_page_1.png")
     
     print("完整端到端测试：真实脱敏处理")
     print("=" * 70)
@@ -141,7 +149,7 @@ async def test_end_to_end_with_real_masking():
         print(f"\n阶段6: 保存完整结果")
         print("-" * 50)
         
-        debug_dir = "/Users/nigelleong/Downloads/tuomin/data/debug"
+        debug_dir = str(DEBUG_DIR)
         os.makedirs(debug_dir, exist_ok=True)
         
         # 保存完整的端到端结果

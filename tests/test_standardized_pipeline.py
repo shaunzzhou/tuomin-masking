@@ -12,11 +12,19 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 # 添加项目路径到sys.path
-sys.path.insert(0, '/Users/nigelleong/Downloads/tuomin')
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PROJECT_ROOT))
 
 # 加载环境变量
-env_path = Path('/Users/nigelleong/Downloads/tuomin') / '.env'
+env_path = PROJECT_ROOT / '.env'
 load_dotenv(env_path)
+
+DATA_DIR = PROJECT_ROOT / "data"
+SAMPLES_DIR = DATA_DIR / "samples"
+DEV_OUTPUT_DIR = DATA_DIR / "dev_outputs"
+DEBUG_DIR = DATA_DIR / "debug"
+DEV_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+DEBUG_DIR.mkdir(parents=True, exist_ok=True)
 
 from src.doc_preprocess.image.ocr_parser import PaddleOCRImageParser
 from src.doc_preprocess.image.masking_converter import ImageToMaskingConverter
@@ -30,7 +38,7 @@ async def test_end_to_end_pipeline():
     """测试端到端的标准化处理流程"""
     
     # 测试图像文件
-    image_path = "/Users/nigelleong/Downloads/tuomin/debug_page_1.png"
+    image_path = str(SAMPLES_DIR / "debug_page_1.png")
     
     print("测试标准化端到端图像处理流程")
     print("=" * 70)
@@ -125,7 +133,7 @@ async def test_end_to_end_pipeline():
         print("-" * 40)
         
         # 保存各阶段结果用于调试
-        debug_dir = "/Users/nigelleong/Downloads/tuomin/data/debug"
+        debug_dir = str(DEBUG_DIR)
         os.makedirs(debug_dir, exist_ok=True)
         
         # 保存预处理结果

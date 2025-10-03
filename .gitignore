@@ -54,7 +54,7 @@ uploads/
 outputs/
 temp/
 logs/
-data/cache/
+data/
 *.pkl
 *.log
 document_masking.log
