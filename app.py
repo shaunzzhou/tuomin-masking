@@ -35,6 +35,8 @@ class AppComponents:
         self.file_manager: FileManager = None
         self.docling_parser: DoclingDocumentParser = None
 
+
+
     async def initialize(self):
         """初始化所有组件"""
         logger.info("正在初始化应用组件...")
@@ -64,6 +66,8 @@ class AppComponents:
 
         logger.info(" 所有应用组件初始化完成")
         logger.info(f"ℹ️ 当前PDF处理器优先级: {os.getenv('PREFERRED_PDF_PROCESSOR', 'paddle_ocr')}")
+
+
 
     async def cleanup(self):
         """清理资源"""
@@ -111,6 +115,8 @@ if static_dir.exists():
 app.include_router(api_router)  # API路由
 app.include_router(web_router)  # Web界面路由 - includes "/" for HTML interface
 
+
+
 @app.get("/health")
 async def health_check():
     """健康检查"""
@@ -122,6 +128,8 @@ async def health_check():
             "docling_parser": app_components.docling_parser is not None
         }
     }
+
+
 
 # 提供全局组件访问
 def get_app_components() -> AppComponents:
