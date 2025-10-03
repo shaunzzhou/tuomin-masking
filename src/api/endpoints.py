@@ -6,9 +6,7 @@ API端点 - 只负责路由定义和处理逻辑
 import os
 import json
 import time
-import asyncio
 import logging
-from datetime import datetime
 from typing import Dict, Any, Optional
 from pathlib import Path
 
@@ -19,7 +17,7 @@ from ..core.auth import required_auth
 from ..doc_postprocess.core.output_manager import OutputManager
 from ..core.file_manager import FileManager
 from ..core.logging import create_request_logger, security_logger
-from ..core.schemas import ApiResponse, ErrorResponse, ErrorCodes, ERROR_MESSAGES
+from ..core.schemas import ApiResponse, ErrorResponse, ErrorCodes
 from ..doc_preprocess.core.router import ProcessingRouter
 
 logger = logging.getLogger(__name__)
@@ -118,8 +116,8 @@ async def mask_document(
     Args:
         request: FastAPI请求对象
         file: 上传的文档文件
-        options: 脱敏配置（JSON字符串，可选）
-        api_key: API密钥（通过认证中间件验证）
+        options: 脱敏配置 (JSON字符串, 可选)
+        api_key: API密钥 (通过认证中间件验证)
 
     Returns:
         ApiResponse: 标准化API响应
@@ -131,7 +129,6 @@ async def mask_document(
     # 获取应用组件
     components = get_app_components()
     file_manager = components.file_manager
-    document_masker = components.document_masker
 
     # 创建处理路由器（应该从app组件获取，但目前先直接创建）
     processing_router = ProcessingRouter()
@@ -269,13 +266,77 @@ async def mask_document(
         )
 
 
-async def process_masking_with_options(parsed_document, masking_options: Dict[str, Any]):
+@router.get("/health")
+async def health_check():
+    """
+    健康检查接口
+
+    Returns:
+        Dict: 服务状态信息
+    """
+    # 获取应用组件
+    components = get_app_components()
+    file_manager = components.file_manager
+    document_masker = components.document_masker
+    docling_parser = components.docling_parser
+
+    # 检查各组件状态
+    status = {
+        "service": "document-masking",
+        "status": "healthy",
+        "timestamp": time.time(),
+        "components": {
+            "file_manager": file_manager is not None,
+            "document_masker": document_masker is not None,
+            "docling_parser": docling_parser is not None
+        }
+    }
+
+    # 检查Docling API可用性
+    if docling_parser:
+        docling_available = docling_parser.validate_config()
+        status["components"]["docling_api"] = docling_available
+
+    # 如果有组件不可用，标记为degraded
+    if not all(status["components"].values()):
+        status["status"] = "degraded"
+
+    return status
+
+
+@router.get("/stats")
+async def get_statistics():
+    """
+    获取服务统计信息
+
+    Args:
+        api_key: API密钥
+
+    Returns:
+        Dict: 统计信息
+    """
+    # 获取应用组件
+    components = get_app_components()
+    file_manager = components.file_manager
+
+    stats = {
+        "timestamp": time.time(),
+        "file_cleanup": file_manager.get_cleanup_statistics() if file_manager else {},
+        "processing": {
+            "supported_formats": list(SUPPORTED_EXTENSIONS),
+            "max_file_size": MAX_FILE_SIZE
+        }
+    }
+
+    return stats
+
+
+async def process_masking_with_options(parsed_document):
     """
     根据选项进行脱敏处理
 
     Args:
         parsed_document: 解析后的文档
-        masking_options: 脱敏选项
 
     Returns:
         MaskingResult: 脱敏结果
@@ -482,69 +543,3 @@ async def generate_api_response(masking_result, file_id: str, file_manager: File
         data=response_data,
         warnings=masking_result.warnings
     )
-
-
-@router.get("/health")
-async def health_check():
-    """
-    健康检查接口
-
-    Returns:
-        Dict: 服务状态信息
-    """
-    # 获取应用组件
-    components = get_app_components()
-    file_manager = components.file_manager
-    document_masker = components.document_masker
-    docling_parser = components.docling_parser
-
-    # 检查各组件状态
-    status = {
-        "service": "document-masking",
-        "status": "healthy",
-        "timestamp": time.time(),
-        "components": {
-            "file_manager": file_manager is not None,
-            "document_masker": document_masker is not None,
-            "docling_parser": docling_parser is not None
-        }
-    }
-
-    # 检查Docling API可用性
-    if docling_parser:
-        docling_available = docling_parser.validate_config()
-        status["components"]["docling_api"] = docling_available
-
-    # 如果有组件不可用，标记为degraded
-    if not all(status["components"].values()):
-        status["status"] = "degraded"
-
-    return status
-
-
-@router.get("/stats")
-async def get_statistics(api_key: str = Depends(required_auth)):
-    """
-    获取服务统计信息
-
-    Args:
-        api_key: API密钥
-
-    Returns:
-        Dict: 统计信息
-    """
-    # 获取应用组件
-    components = get_app_components()
-    file_manager = components.file_manager
-    document_masker = components.document_masker
-
-    stats = {
-        "timestamp": time.time(),
-        "file_cleanup": file_manager.get_cleanup_statistics() if file_manager else {},
-        "processing": {
-            "supported_formats": list(SUPPORTED_EXTENSIONS),
-            "max_file_size": MAX_FILE_SIZE
-        }
-    }
-
-    return stats

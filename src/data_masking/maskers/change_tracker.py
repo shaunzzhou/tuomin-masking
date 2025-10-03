@@ -7,8 +7,7 @@ import json
 import os
 import logging
 from datetime import datetime
-from typing import Dict, List, Any, Optional
-from pathlib import Path
+from typing import Dict, List, Any
 
 logger = logging.getLogger(__name__)
 
@@ -279,8 +278,8 @@ class MaskingChangeTracker:
 
         change_id = tracker.record_masking_changes(
         "test_document.pdf",
-        "原始内容：张伟明13812345678",
-        "脱敏内容：__MASKED_name_123456____MASKED_phone_789012__",
+        "原始内容: 张伟明13812345678",
+        "脱敏内容: __MASKED_name_123456____MASKED_phone_789012__",
         test_masking_info
         )
 
