@@ -5,13 +5,18 @@
 
 import os
 import logging
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, List
 from pathlib import Path
 
 from ..pdf.docling import DoclingDocumentParser
 from ..pdf.paddle_ocr import PaddleOCRDocumentParser
 from ..image.ocr_parser import PaddleOCRImageParser
 from ...core.schemas import ParsedDocument, DocumentBlock
+
+try:
+    from ..office.docx_masker import DocxMaskingEngine
+except ImportError:  # pragma: no cover - optional dependency
+    DocxMaskingEngine = None
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +29,14 @@ class ProcessingRouter:
         self.docling_parser = DoclingDocumentParser()
         self.paddle_ocr_parser = PaddleOCRDocumentParser()
         self.paddle_ocr_image_parser = PaddleOCRImageParser()
+        if DocxMaskingEngine is not None:
+            try:
+                self.docx_masking_engine = DocxMaskingEngine()
+            except Exception as exc:  # pragma: no cover - runtime safeguard
+                logger.warning(f"DOCX脱敏引擎初始化失败: {exc}")
+                self.docx_masking_engine = None
+        else:
+            self.docx_masking_engine = None
         self.confidence_threshold = float(os.getenv("CONFIDENCE_THRESHOLD", "0.8"))
 
         # 选择首选的处理器
@@ -309,18 +322,62 @@ class ProcessingRouter:
         Returns:
             ParsedDocument: 处理结果
         """
-        logger.info("处理Office文件")
+        if not self.docx_masking_engine:
+            raise NotImplementedError("DOCX处理未启用，请安装python-docx后重试")
+
+        logger.info("处理Office文件 - 使用DOCX脱敏引擎")
 
         try:
-            # 尝试使用Docling API处理Office文件
-            if self.docling_parser.validate_config():
-                return await self.docling_parser.parse_document(file_path)
-            else:
-                raise Exception("Docling API未配置, 无法处理Office文件")
+            masking_result = self.docx_masking_engine.mask_document(file_path)
+        except Exception as exc:
+            logger.error(f"DOCX解析或脱敏失败: {exc}")
+            raise
 
-        except Exception as e:
-            logger.error(f"Office文件处理失败: {str(e)}")
-            raise Exception(f"Office文件处理不支持: {str(e)}")
+        document_blocks: List[DocumentBlock] = []
+        for idx, run_slice in enumerate(masking_result.extraction.runs):
+            masked_text = run_slice.run.text or ""
+            if not masked_text.strip():
+                continue
+
+            metadata = {
+                "container": run_slice.container,
+                **run_slice.metadata,
+                "original_text": run_slice.text,
+                "run_index": idx,
+            }
+
+            block = DocumentBlock(
+                block_id=f"docx_run_{idx}",
+                block_type="paragraph",
+                processing_type="text",
+                content=masked_text,
+                level=0,
+                confidence=1.0,
+                metadata=metadata,
+            )
+            document_blocks.append(block)
+
+        document_info = {
+            "file_type": "docx",
+            "processing_method": "docx",
+            "original_filename": Path(file_path).name,
+            "docx_entities": masking_result.masking_info,
+            "docx_document": masking_result.extraction.document,
+        }
+
+        processing_stats = {
+            "total_blocks": len(document_blocks),
+            "text_extraction_confidence": 1.0,
+            "total_entities": len(masking_result.masking_info),
+        }
+
+        return ParsedDocument(
+            success=True,
+            document_blocks=document_blocks,
+            document_info=document_info,
+            processing_stats=processing_stats,
+            warnings=[],
+        )
 
 
 
@@ -430,7 +487,8 @@ class ProcessingRouter:
             strategy["ocr_engine"] = "paddle_ocr_image"
             strategy["supported_formats"] = self.paddle_ocr_image_parser.get_supported_formats()
         elif file_type in ["docx", "pptx"]:
-            strategy["recommended_processor"] = "docling" if strategy["docling_available"] else "unsupported"
+            strategy["recommended_processor"] = "docx" if self.docx_masking_engine else "unsupported"
+            strategy["docx_available"] = self.docx_masking_engine is not None
         else:
             strategy["recommended_processor"] = "unsupported"
 

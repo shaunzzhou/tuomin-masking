@@ -7,7 +7,7 @@ import os
 import json
 import time
 import logging
-from typing import Optional
+from typing import Dict, Optional
 from pathlib import Path
 
 from fastapi import APIRouter, File, UploadFile, Form, HTTPException, Depends, Request
@@ -17,7 +17,14 @@ from ..core.auth import required_auth
 from ..doc_postprocess.core.output_manager import OutputManager
 from ..core.file_manager import FileManager
 from ..core.logging import create_request_logger, security_logger
-from ..core.schemas import ApiResponse, ErrorResponse, ErrorCodes
+from ..core.schemas import (
+    ApiResponse,
+    ErrorResponse,
+    ErrorCodes,
+    MaskedBlock,
+    MaskingRecord,
+    MaskingResult,
+)
 from ..doc_preprocess.core.router import ProcessingRouter
 
 logger = logging.getLogger(__name__)
@@ -348,6 +355,11 @@ async def process_masking_with_options(parsed_document):
     Returns:
         MaskingResult: 脱敏结果
     """
+    processing_method = parsed_document.document_info.get("processing_method")
+
+    if processing_method == "docx":
+        return build_docx_masking_result(parsed_document)
+
     # 准备content_list格式（兼容现有DocumentMasker）
     content_list = []
     for block in parsed_document.document_blocks:
@@ -382,9 +394,6 @@ async def process_masking_with_options(parsed_document):
 
     if not mask_result["success"]:
         raise Exception(f"脱敏处理失败: {mask_result.get('message', '未知错误')}")
-
-    # 转换为标准MaskingResult格式
-    from ..core.schemas import MaskingResult, MaskedBlock, MaskingRecord
 
     # 构建脱敏后的块
     masked_blocks = []
@@ -443,6 +452,74 @@ async def process_masking_with_options(parsed_document):
         document_info=parsed_document.document_info
     )
 
+
+
+def build_docx_masking_result(parsed_document) -> MaskingResult:
+    """为DOCX原地脱敏构建MaskingResult"""
+    doc_info = dict(parsed_document.document_info)
+    entities = doc_info.get("docx_entities", []) or []
+
+    masked_blocks = []
+    run_index_to_block_id = {}
+
+    for block in parsed_document.document_blocks:
+        run_index = block.metadata.get("run_index")
+        block_entities = [e for e in entities if e.get("run_index") == run_index]
+        entity_ids = [e.get("entity_id") for e in block_entities if e.get("entity_id")]
+
+        masked_block = MaskedBlock(
+            block_id=block.block_id,
+            block_type=block.block_type,
+            processing_type=block.processing_type,
+            masked_content=block.content,
+            original_content=block.metadata.get("original_text", ""),
+            has_sensitive_data=bool(block_entities),
+            entities_in_block=entity_ids,
+            metadata=block.metadata,
+            confidence=block.confidence,
+        )
+        masked_blocks.append(masked_block)
+        if run_index is not None:
+            run_index_to_block_id[run_index] = block.block_id
+
+    masking_records = []
+    entities_by_type: Dict[str, int] = {}
+
+    for entity in entities:
+        entity_type = entity.get("entity_type", "")
+        entities_by_type[entity_type] = entities_by_type.get(entity_type, 0) + 1
+
+        run_index = entity.get("run_index")
+        block_id = run_index_to_block_id.get(run_index, "")
+        start, end = entity.get("position", (0, 0))
+
+        record = MaskingRecord(
+            entity_id=entity.get("entity_id", ""),
+            entity_type=entity_type,
+            block_id=block_id,
+            original_text=entity.get("original_text", ""),
+            masked_text=entity.get("masking_token", ""),
+            text_position={"start": start, "end": end},
+            confidence=entity.get("confidence", 1.0),
+        )
+        masking_records.append(record)
+
+    masking_stats = {
+        "total_entities_found": len(entities),
+        "total_entities_masked": len(entities),
+        "entities_by_type": entities_by_type,
+        "blocks_processed": len(parsed_document.document_blocks),
+        "blocks_modified": sum(1 for block in masked_blocks if block.has_sensitive_data),
+        "masking_duration": 0.0,
+    }
+
+    return MaskingResult(
+        success=True,
+        masked_blocks=masked_blocks,
+        masking_records=masking_records,
+        masking_stats=masking_stats,
+        document_info=doc_info,
+    )
 
 
 async def generate_api_response(masking_result, file_id: str, file_manager: FileManager) -> ApiResponse:
