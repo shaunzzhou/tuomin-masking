@@ -33,8 +33,10 @@ cp env.example .env
 ./scripts/start.sh
 
 # 或直接运行 uvicorn
-uv run uvicorn app:app --host 0.0.0.0 --port 8000 --reload
+python -m uvicorn app:app --host 0.0.0.0 --port 8000 --reload
 ```
+
+> 如需在 CI/生产中显式调用工厂，可使用 `uv run uvicorn app:create_app --factory --host 0.0.0.0 --port 8000 --reload`。
 
 访问 `http://localhost:8000` 打开 Web UI，或调用 `http://localhost:8000/api/v1/mask` API。
 
@@ -67,6 +69,10 @@ uv run python dev_scripts/test_complete_image_masking.py
 
 当脚本稳定可自动化时，建议转化为 pytest 并移入 `tests/`。
 
+## Web UI
+- 服务内置了一个基础前端（`/`），上传后直接调用共享的 `MaskingService`，与 `/api/v1/mask` 走同一条处理链。
+- Web UI 主要用于内网/调试场景，不暴露 API Key；生产部署时如需独立前端，可将其拆分为单独应用并通过 API 交互。
+
 ## 开发提示
 - API 与 Web 路由通过 `src/dependencies.get_masking_service` 注入共享组件，避免直接引用全局变量。
 - `ProcessingRouter` 与 `OutputManager` 在应用启动时创建并复用，减少每次请求的初始化开销。
@@ -81,3 +87,7 @@ uv run python dev_scripts/test_complete_image_masking.py
 
 ---
 MIT License
+
+
+## 测试状态
+当前 `tests/` 中保留的部分脚本仍依赖旧模块接口（例如 ModelScope NER、`Data_Masking` 命名空间）。它们暂未更新到新的服务体系，运行 `uv run pytest` 时会跳过/失败这些用例。待迁移完毕前，可参考 `dev_scripts/legacy/` 下的脚本手动验证历史功能。

@@ -62,4 +62,4 @@ echo "按Ctrl+C停止服务器"
 echo "代码修改后会自动重载"
 
 cd "$(dirname "$0")/.."
-uv run uvicorn app:app --host 0.0.0.0 --port 8000 --reload
+python -m uvicorn app:app --host 0.0.0.0 --port 8000 --reload
