@@ -3,9 +3,8 @@
 负责文档级别的敏感信息脱敏处理
 """
 
-import os
 import logging
-from typing import Dict, List, Any, Optional
+from typing import Dict, List, Any
 from src.data_masking.maskers.data_masker import DataMasker
 
 logger = logging.getLogger(__name__)
@@ -23,6 +22,8 @@ class DocumentMasker:
         """
         self.data_masker = DataMasker(masking_map_file)
     
+
+
     def mask_document(self, content_list: List[Dict[str, Any]]) -> Dict[str, Any]:
         """
         对文档内容列表进行脱敏处理（支持双轨处理策略）
@@ -37,7 +38,7 @@ class DocumentMasker:
                 - page: 页码等其他信息
 
         Returns:
-            脱敏处理结果，符合技术文档MaskingResult格式
+            脱敏处理结果, 符合技术文档MaskingResult格式
         """
         if not content_list:
             return {
@@ -52,7 +53,6 @@ class DocumentMasker:
 
         try:
             for item in content_list:
-                item_type = item.get('type', '')
                 content = item.get('content', '')
                 processing_type = item.get('processing_type', 'text')  # 默认文本类处理
                 block_id = item.get('block_id', f'block_{len(masked_content_list) + 1}')
@@ -101,6 +101,8 @@ class DocumentMasker:
                 'masking_info': {}
             }
 
+
+
     def _process_text_block(self, item: Dict[str, Any], block_id: str) -> tuple:
         """
         处理文本类型的块：AI识别 → 文本替换
@@ -148,6 +150,8 @@ class DocumentMasker:
             item['has_sensitive_data'] = False
             item['mask_regions'] = []
             return item, {}
+
+
 
     def _process_image_block(self, item: Dict[str, Any], block_id: str) -> tuple:
         """
@@ -219,6 +223,8 @@ class DocumentMasker:
             item['mask_regions'] = []
             return item, {}
     
+
+
     def unmask_document(self, masked_content_list: List[Dict[str, Any]]) -> Dict[str, Any]:
         """
         恢复脱敏文档
@@ -281,6 +287,8 @@ class DocumentMasker:
                 'unmasked_content_list': []
             }
     
+
+
     def generate_masked_markdown(self, masked_content_list: List[Dict[str, Any]]) -> str:
         """
         生成脱敏后的Markdown文本
@@ -324,19 +332,9 @@ class DocumentMasker:
                 markdown_lines.append(f"\n*页码: {page}*\n")
         
         return '\n\n'.join(markdown_lines)
-    
-    def generate_unmasked_markdown(self, unmasked_content_list: List[Dict[str, Any]]) -> str:
-        """
-        生成恢复后的Markdown文本
-        
-        Args:
-            unmasked_content_list: 恢复后的文档内容列表
-            
-        Returns:
-            Markdown文本
-        """
-        return self.generate_masked_markdown(unmasked_content_list)
-    
+
+
+
     def get_document_statistics(self, content_list: List[Dict[str, Any]]) -> Dict[str, Any]:
         """
         获取文档统计信息
@@ -373,6 +371,8 @@ class DocumentMasker:
         stats['pages'] = sorted(list(stats['pages']))
         return stats
     
+
+
     def export_masking_report(self, masking_info: List[Dict[str, Any]], output_file: str):
         """
         导出脱敏报告
@@ -409,6 +409,7 @@ class DocumentMasker:
             logger.info(f"脱敏报告已导出到: {output_file}")
         except Exception as e:
             logger.error(f"导出脱敏报告失败: {str(e)}")
+
 
 
     if __name__ == "__main__":

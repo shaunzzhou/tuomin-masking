@@ -6,8 +6,6 @@
 
 import sys
 import os
-import json
-from pathlib import Path
 from datetime import datetime
 
 #添加项目根目录到Python路径

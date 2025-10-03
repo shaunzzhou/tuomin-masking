@@ -11,7 +11,6 @@ from pathlib import Path
 from ..pdf.docling import DoclingDocumentParser
 from ..pdf.paddle_ocr import PaddleOCRDocumentParser
 from ..image.ocr_parser import PaddleOCRImageParser
-from ..legacy.pdf2md import process_pdf_file
 from ...core.schemas import ParsedDocument, DocumentBlock
 
 logger = logging.getLogger(__name__)
@@ -30,7 +29,9 @@ class ProcessingRouter:
         # 选择首选的处理器
         self.preferred_processor = os.getenv("PREFERRED_PDF_PROCESSOR", "paddle_ocr").lower()  # paddle_ocr, docling
 
-    async def route_document(self, file_path: str, output_dir: str) -> ParsedDocument:
+
+
+    async def route_document(self, file_path: str) -> ParsedDocument:
         """
         智能路由文档处理
 
@@ -47,13 +48,15 @@ class ProcessingRouter:
         logger.info(f"文件类型检测: {file_path_obj.name} -> {file_type}")
 
         if file_type == "pdf":
-            return await self._route_pdf_processing(file_path, output_dir)
+            return await self._route_pdf_processing(file_path)
         elif file_type == "image":
             return await self._process_image_file(file_path)
         elif file_type in ["docx", "pptx"]:
             return await self._process_office_file(file_path)
         else:
             raise ValueError(f"不支持的文件格式: {file_type}")
+
+
 
     def _detect_file_type(self, file_path: Path) -> str:
         """
@@ -78,7 +81,9 @@ class ProcessingRouter:
         }
         return type_mapping.get(extension, 'unknown')
 
-    async def _route_pdf_processing(self, file_path: str, output_dir: str) -> ParsedDocument:
+
+
+    async def _route_pdf_processing(self, file_path: str) -> ParsedDocument:
         """
         PDF文件智能路由处理
 
@@ -92,13 +97,15 @@ class ProcessingRouter:
 
         # 根据首选处理器进行路由
         if self.preferred_processor == "paddle_ocr":
-            return await self._try_paddle_ocr_with_fallback(file_path, output_dir)
+            return await self._try_paddle_ocr_with_fallback(file_path)
         elif self.preferred_processor == "docling":
-            return await self._try_docling_with_fallback(file_path, output_dir)
+            return await self._try_docling_with_fallback(file_path)
 
-    async def _try_paddle_ocr_with_fallback(self, file_path: str, output_dir: str) -> ParsedDocument:
+
+
+    async def _try_paddle_ocr_with_fallback(self, file_path: str) -> ParsedDocument:
         """
-        尝试PaddleOCR处理，失败时降级到其他方法
+        尝试PaddleOCR处理, 失败时降级到其他方法
         """
         try:
             if self.paddle_ocr_parser.validate_config():
@@ -110,18 +117,20 @@ class ProcessingRouter:
                 logger.info(f"PaddleOCR解析质量评分: {quality_score:.2f}")
 
                 if quality_score >= self.confidence_threshold:
-                    logger.info("PaddleOCR解析质量满足要求，使用PaddleOCR结果")
+                    logger.info("PaddleOCR解析质量满足要求, 使用PaddleOCR结果")
                     return parsed_doc
                 else:
-                    logger.warning("PaddleOCR解析质量不满足要求，降级到Docling")
+                    logger.warning("PaddleOCR解析质量不满足要求,降级到Docling")
 
         except Exception as e:
-            logger.warning(f"PaddleOCR API处理失败，降级到Docling: {str(e)}")
+            logger.warning(f"PaddleOCR API处理失败, 降级到Docling: {str(e)}")
 
         # 降级到Docling
-        return await self._try_docling_with_fallback(file_path, output_dir)
+        return await self._try_docling_with_fallback(file_path)
 
-    async def _try_docling_with_fallback(self, file_path: str, output_dir: str) -> ParsedDocument:
+
+
+    async def _try_docling_with_fallback(self, file_path: str) -> ParsedDocument:
         """
         尝试Docling处理
         """
@@ -135,7 +144,7 @@ class ProcessingRouter:
                 logger.info(f"Docling解析质量评分: {quality_score:.2f}")
 
                 if quality_score >= self.confidence_threshold:
-                    logger.info("Docling解析质量满足要求，使用Docling结果")
+                    logger.info("Docling解析质量满足要求, 使用Docling结果")
                     return parsed_doc
                 else:
                     logger.warning("Docling解析质量不满足要求")
@@ -172,6 +181,8 @@ class ProcessingRouter:
         # 默认使用文本处理
         return "text"
 
+
+
     async def _process_image_file(self, file_path: str) -> ParsedDocument:
         """
         处理图像文件 - 使用专用的PaddleOCR图像解析器
@@ -192,7 +203,7 @@ class ProcessingRouter:
                 print("使用专用PaddleOCR图像解析器...")
 
                 parsed_doc = await self.paddle_ocr_image_parser.parse_image(file_path)
-                print(f"PaddleOCR图像解析完成，识别到{len(parsed_doc.document_blocks)}个文本块")
+                print(f"PaddleOCR图像解析完成, 识别到{len(parsed_doc.document_blocks)}个文本块")
 
                 # 评估处理质量
                 quality_score = self._evaluate_parsing_quality(parsed_doc)
@@ -201,14 +212,14 @@ class ProcessingRouter:
 
                 if quality_score >= self.confidence_threshold:
                     logger.info("PaddleOCR图像解析质量满足要求，使用解析结果")
-                    print("解析质量满足要求，使用PaddleOCR图像解析结果")
+                    print("解析质量满足要求, 使用PaddleOCR图像解析结果")
                     return parsed_doc
                 else:
                     logger.warning(f"PaddleOCR图像解析质量不满足要求(阈值: {self.confidence_threshold})，降级到通用处理")
                     print(f"解析质量不满足要求(阈值: {self.confidence_threshold})，降级处理")
 
         except Exception as e:
-            logger.warning(f"PaddleOCR图像解析器处理失败，降级到通用处理: {str(e)}")
+            logger.warning(f"PaddleOCR图像解析器处理失败, 降级到通用处理: {str(e)}")
             print(f"PaddleOCR图像解析器处理失败: {str(e)}")
 
         # 降级到通用PaddleOCR处理器
@@ -224,6 +235,8 @@ class ProcessingRouter:
         # 最终降级到简单图像处理（作为备用）
         print("使用简单图像处理作为最终备用方案")
         return await self._process_image_fallback(file_path)
+
+
 
     async def _process_image_fallback(self, file_path: str) -> ParsedDocument:
         """
@@ -277,16 +290,18 @@ class ProcessingRouter:
                 document_blocks=[block],
                 document_info=document_info,
                 processing_stats=processing_stats,
-                warnings=["图像文件需要OCR处理，建议使用PaddleOCR"]
+                warnings=["图像文件需要OCR处理, 建议使用PaddleOCR"]
             )
 
         except Exception as e:
             logger.error(f"图像文件处理失败: {str(e)}")
             raise
 
+
+
     async def _process_office_file(self, file_path: str) -> ParsedDocument:
         """
-        处理Office文件（DOCX、PPTX等）
+        处理Office文件 (DOCX、PPTX等)
 
         Args:
             file_path: Office文件路径
@@ -301,11 +316,13 @@ class ProcessingRouter:
             if self.docling_parser.validate_config():
                 return await self.docling_parser.parse_document(file_path)
             else:
-                raise Exception("Docling API未配置，无法处理Office文件")
+                raise Exception("Docling API未配置, 无法处理Office文件")
 
         except Exception as e:
             logger.error(f"Office文件处理失败: {str(e)}")
             raise Exception(f"Office文件处理不支持: {str(e)}")
+
+
 
     def _evaluate_parsing_quality(self, parsed_doc: ParsedDocument) -> float:
         """
@@ -338,6 +355,8 @@ class ProcessingRouter:
 
         return min(1.0, max(0.0, final_score))
 
+
+
     def _evaluate_content_quality(self, blocks: list) -> float:
         """评估内容质量"""
         if not blocks:
@@ -359,6 +378,8 @@ class ProcessingRouter:
 
         return valid_chars / total_chars
 
+
+
     def _evaluate_structure_completeness(self, blocks: list) -> float:
         """评估结构完整性"""
         if not blocks:
@@ -375,6 +396,8 @@ class ProcessingRouter:
         structure_score = min(1.0, type_diversity + (0.2 if has_hierarchy else 0.0))
 
         return structure_score
+
+
 
     def get_routing_strategy(self, file_path: str) -> Dict[str, Any]:
         """

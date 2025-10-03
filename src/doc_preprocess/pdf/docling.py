@@ -7,10 +7,9 @@ import os
 import httpx
 import asyncio
 import logging
-from typing import Dict, Any, List, Optional
-from pathlib import Path
+from typing import Dict
 
-from ...core.schemas import ParsedDocument, DocumentBlock, ErrorCodes, ErrorResponse
+from ...core.schemas import ParsedDocument, DocumentBlock
 
 logger = logging.getLogger(__name__)
 
@@ -21,8 +20,8 @@ class DoclingDocumentParser:
     def __init__(self):
         """初始化Docling API客户端"""
         # 根据错误日志，可能需要修正端点路径
-        self.api_url = os.getenv("DOCLING_API_URL", "https://ai.antalpha.com/api/v1/docling/v1alpha/convert/file")
-        self.api_key = os.getenv("DOCLING_API_KEY", "")
+        self.api_url = os.getenv("DOCLING_API_URL")
+        self.api_key = os.getenv("DOCLING_API_KEY")
 
         if not self.api_url:
             logger.warning("DOCLING_API_URL环境变量未设置")
@@ -32,6 +31,8 @@ class DoclingDocumentParser:
         self.timeout = httpx.Timeout(300.0)  # 5分钟超时
         self.max_retries = 3
         self.follow_redirects = True  # 启用重定向跟踪
+
+
 
     async def parse_document(self, file_path: str) -> ParsedDocument:
         """
@@ -44,7 +45,7 @@ class DoclingDocumentParser:
             ParsedDocument: 标准化解析结果
         """
         if not self.api_url or not self.api_key:
-            raise Exception("Docling API配置不完整，请检查DOCLING_API_URL和DOCLING_API_KEY环境变量")
+            raise Exception("Docling API配置不完整, 请检查DOCLING_API_URL和DOCLING_API_KEY环境变量")
 
         try:
             # 1. 准备API请求
@@ -101,11 +102,11 @@ class DoclingDocumentParser:
                 response_json = response.json()
                 if 'document' in response_json and 'md_content' in response_json['document']:
                     markdown_content = response_json['document']['md_content']
-                    logger.info("检测到JSON格式响应，提取md_content字段")
+                    logger.info("检测到JSON格式响应, 提取md_content字段")
                 else:
                     # 如果JSON中没有md_content，使用原始响应
                     markdown_content = response_text
-                    logger.warning("JSON响应中未找到md_content字段，使用原始响应")
+                    logger.warning("JSON响应中未找到md_content字段, 使用原始响应")
             except:
                 # 如果不是JSON格式，直接使用响应文本
                 markdown_content = response_text
@@ -140,7 +141,7 @@ class DoclingDocumentParser:
 
         except httpx.TimeoutException:
             logger.error("Docling API调用超时")
-            raise Exception("Docling API调用超时，请检查网络连接或增加超时时间")
+            raise Exception("Docling API调用超时, 请检查网络连接或增加超时时间")
         except FileNotFoundError as e:
             logger.error(f"文件不存在: {str(e)}")
             raise
@@ -148,8 +149,16 @@ class DoclingDocumentParser:
             logger.error(f"Docling API解析失败: {str(e)}")
             raise Exception(f"Docling API解析失败: {str(e)}")
 
-    async def _call_api_with_retry(self, client: httpx.AsyncClient, url: str,
-                                   headers: Dict, files: Dict, data: Dict) -> httpx.Response:
+
+
+    async def _call_api_with_retry(
+        self, 
+        client: httpx.AsyncClient, 
+        url: str,
+        headers: Dict, 
+        files: Dict, 
+        data: Dict
+    ) -> httpx.Response:
         """带重试的API调用"""
         last_exception = None
 
@@ -160,7 +169,7 @@ class DoclingDocumentParser:
 
                 # 检查重定向状态码
                 if response.status_code in [301, 302, 303, 307, 308]:
-                    logger.warning(f"API返回重定向状态码 {response.status_code}，可能需要检查API端点")
+                    logger.warning(f"API返回重定向状态码 {response.status_code}, 可能需要检查API端点")
                     if attempt < self.max_retries - 1:
                         wait_time = 2 ** attempt
                         logger.warning(f"重定向错误，{wait_time}秒后重试")
@@ -171,7 +180,7 @@ class DoclingDocumentParser:
                 if response.status_code >= 500:
                     if attempt < self.max_retries - 1:
                         wait_time = 2 ** attempt  # 指数退避
-                        logger.warning(f"服务器错误 {response.status_code}，{wait_time}秒后重试")
+                        logger.warning(f"服务器错误 {response.status_code}, {wait_time}秒后重试")
                         await asyncio.sleep(wait_time)
                         continue
 
@@ -190,6 +199,8 @@ class DoclingDocumentParser:
             raise last_exception
         else:
             raise Exception("API调用重试失败")
+
+
 
     def _convert_markdown_to_parsed_document(self, markdown_content: str, file_path: str) -> ParsedDocument:
         """
@@ -312,6 +323,8 @@ class DoclingDocumentParser:
             logger.error(f"转换markdown到ParsedDocument格式失败: {str(e)}")
             raise Exception(f"转换解析结果失败: {str(e)}")
 
+
+
     async def check_health(self) -> bool:
         """检查Docling API服务状态"""
         if not self.api_url:
@@ -329,6 +342,8 @@ class DoclingDocumentParser:
         except Exception as e:
             logger.warning(f"Docling API健康检查失败: {str(e)}")
             return False
+
+
 
     def validate_config(self) -> bool:
         """验证Docling API配置"""

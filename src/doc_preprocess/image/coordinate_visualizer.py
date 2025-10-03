@@ -21,6 +21,8 @@ class CoordinateVisualizer:
         self.box_width = 2
         self.text_color = "blue"
 
+
+
     def draw_ocr_boxes(self,
                       image_path: str,
                       parsed_doc,
@@ -48,7 +50,7 @@ class CoordinateVisualizer:
             # 创建绘图对象
             draw = ImageDraw.Draw(image)
 
-            print(f"🖼️ 图像尺寸: {image.size[0]}×{image.size[1]}")
+            print(f"🖼️ 图像尺寸: {image.size[0]}x{image.size[1]}")
             print(f"📝 识别到的文本块数量: {len(parsed_doc.document_blocks)}")
 
             # 绘制每个文本块的边界框
@@ -85,7 +87,7 @@ class CoordinateVisualizer:
                             pass
 
                 # 打印坐标信息
-                print(f"📦 块 {i+1}: ({x:.0f}, {y:.0f}) 尺寸 {width:.0f}×{height:.0f} - '{block.content[:20]}...'")
+                print(f"📦 块 {i+1}: ({x:.0f}, {y:.0f}) 尺寸 {width:.0f}x{height:.0f} - '{block.content[:20]}...'")
                 
                 # 打印原始坐标信息（如果有）
                 if hasattr(block, 'metadata') and block.metadata and 'original_coordinates' in block.metadata:
@@ -106,6 +108,8 @@ class CoordinateVisualizer:
             print(f"📄 输出文件: {output_path}")
 
             return output_path
+
+
 
     def draw_masking_boxes(self,
                           image_path: str,
@@ -134,7 +138,7 @@ class CoordinateVisualizer:
             # 创建绘图对象
             draw = ImageDraw.Draw(image)
 
-            print(f"🖼️ 图像尺寸: {image.size[0]}×{image.size[1]}")
+            print(f"🖼️ 图像尺寸: {image.size[0]}x{image.size[1]}")
             print(f"🎯 遮挡区域数量: {len(masking_items)}")
 
             # 绘制每个遮挡区域的边界框
@@ -155,7 +159,7 @@ class CoordinateVisualizer:
                 # 打印遮挡信息
                 entity_type = item.get('entity_type', 'unknown')
                 original_text = item.get('original_text', '')
-                print(f"🎯 遮挡 {i+1}: ({x:.0f}, {y:.0f}) 尺寸 {width:.0f}×{height:.0f} - {entity_type}: '{original_text[:20]}...'")
+                print(f"🎯 遮挡 {i+1}: ({x:.0f}, {y:.0f}) 尺寸 {width:.0f}x{height:.0f} - {entity_type}: '{original_text[:20]}...'")
 
             # 确定输出路径
             if not output_path:
@@ -170,6 +174,8 @@ class CoordinateVisualizer:
             print(f"📄 输出文件: {output_path}")
 
             return output_path
+
+
 
     def _draw_box(self, draw, x: float, y: float, width: float, height: float,
                  number: int, color: str = "red", line_width: int = 2):
@@ -200,6 +206,8 @@ class CoordinateVisualizer:
         except Exception as e:
             # 如果字体加载失败，只绘制简单的点
             draw.ellipse([x-3, y-3, x+3, y+3], fill = color)
+
+
 
     def create_debug_image(self,
                           image_path: str,
@@ -251,6 +259,8 @@ class CoordinateVisualizer:
 
         return results
 
+
+
     def quick_debug_visualization(self, image_path: str, parsed_doc, output_dir: str = "data / debug / quick") -> str:
         """
         快速生成调试可视化图像（简化版本）
@@ -273,6 +283,8 @@ class CoordinateVisualizer:
         output_path = os.path.join(output_dir, f"{base_name}_debug_boxes{original_ext}")
 
         return self.draw_ocr_boxes(image_path, parsed_doc, output_path)
+
+
 
     def create_coordinate_debug_image(self, 
                                     image_path: str, 
@@ -301,7 +313,7 @@ class CoordinateVisualizer:
             # 创建绘图对象
             draw = ImageDraw.Draw(image)
             
-            print(f"🖼️ 图像尺寸: {image.size[0]}×{image.size[1]}")
+            print(f"🖼️ 图像尺寸: {image.size[0]}x{image.size[1]}")
             print(f"📝 识别到的文本块数量: {len(parsed_doc.document_blocks)}")
             
             # 绘制每个文本块的坐标信息
@@ -375,12 +387,16 @@ class CoordinateVisualizer:
             
             return output_path
 
-    def _create_combined_debug_image(self,
-                                   image_path: str,
-                                   parsed_doc,
-                                   masking_items: List[Dict[str, Any]],
-                                   output_path: str) -> str:
-        """创建组合调试图像（同时显示OCR框和遮挡框）"""
+
+
+    def _create_combined_debug_image(
+        self,
+        image_path: str,
+        parsed_doc,
+        masking_items: List[Dict[str, Any]],
+        output_path: str
+    ) -> str:
+        """创建组合调试图像 (同时显示OCR框和遮挡框)"""
         with Image.open(image_path) as image:
             if image.mode != 'RGB':
                 image = image.convert('RGB')

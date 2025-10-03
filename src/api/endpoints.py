@@ -7,7 +7,7 @@ import os
 import json
 import time
 import logging
-from typing import Dict, Any, Optional
+from typing import Optional
 from pathlib import Path
 
 from fastapi import APIRouter, File, UploadFile, Form, HTTPException, Depends, Request
@@ -29,6 +29,8 @@ router = APIRouter(prefix="/api/v1", tags=["Document Masking API"])
 MAX_FILE_SIZE = int(os.getenv("MAX_FILE_SIZE", 50 * 1024 * 1024))  # 50MB
 SUPPORTED_EXTENSIONS = {'.pdf', '.docx', '.pptx', '.jpg', '.jpeg', '.png', '.bmp', '.tiff'}
 
+
+
 def get_app_components():
     """获取应用组件 - 从app.py导入"""
     try:
@@ -37,6 +39,7 @@ def get_app_components():
         return app.get_app_components()
     except ImportError:
         raise RuntimeError("无法获取应用组件，请确保应用已正确初始化")
+
 
 
 def validate_file(file: UploadFile) -> None:
@@ -74,6 +77,7 @@ def validate_file(file: UploadFile) -> None:
         )
 
 
+
 async def validate_file_size(file: UploadFile) -> bytes:
     """
     验证文件大小并读取内容
@@ -101,6 +105,7 @@ async def validate_file_size(file: UploadFile) -> bytes:
         )
 
     return content
+
 
 
 @router.post("/mask")
@@ -266,6 +271,7 @@ async def mask_document(
         )
 
 
+
 @router.get("/health")
 async def health_check():
     """
@@ -304,6 +310,7 @@ async def health_check():
     return status
 
 
+
 @router.get("/stats")
 async def get_statistics():
     """
@@ -329,6 +336,7 @@ async def get_statistics():
     }
 
     return stats
+
 
 
 async def process_masking_with_options(parsed_document):
@@ -435,6 +443,7 @@ async def process_masking_with_options(parsed_document):
         masking_stats=masking_stats,
         document_info=parsed_document.document_info
     )
+
 
 
 async def generate_api_response(masking_result, file_id: str, file_manager: FileManager) -> ApiResponse:

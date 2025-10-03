@@ -8,10 +8,10 @@ import httpx
 import asyncio
 import logging
 import base64
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List
 from pathlib import Path
 
-from ...core.schemas import ParsedDocument, DocumentBlock, ErrorCodes, ErrorResponse
+from ...core.schemas import ParsedDocument, DocumentBlock
 from .coordinate_visualizer import CoordinateVisualizer
 
 logger = logging.getLogger(__name__)
@@ -22,8 +22,8 @@ class PaddleOCRImageParser:
 
     def __init__(self):
         """初始化PaddleOCR图像解析器"""
-        self.api_url = os.getenv("PADDLE_OCR_API_URL", "https://api.ai.antalpha.com/v1/paddleOCR/ocr")
-        self.api_key = os.getenv("PADDLE_OCR_API_KEY", os.getenv("DOCLING_API_KEY", ""))
+        self.api_url = os.getenv("PADDLE_OCR_API_URL")
+        self.api_key = os.getenv("PADDLE_OCR_API_KEY")
 
         if not self.api_url:
             logger.warning("PADDLE_OCR_API_URL环境变量未设置")
@@ -41,6 +41,8 @@ class PaddleOCRImageParser:
 
         # 坐标可视化器（调试用）
         self.visualizer = CoordinateVisualizer()
+
+
 
     async def parse_image(self, file_path: str) -> ParsedDocument:
         """
@@ -194,6 +196,8 @@ class PaddleOCRImageParser:
             logger.error(f"PaddleOCR图像API解析失败: {str(e)}")
             raise Exception(f"PaddleOCR图像API解析失败: {str(e)}")
 
+
+
     def _validate_image_file(self, file_path: str):
         """验证图像文件"""
         path_obj = Path(file_path)
@@ -209,6 +213,8 @@ class PaddleOCRImageParser:
                 raise ValueError(f"图像文件过大: {file_size} bytes. 最大支持: {self.max_image_size} bytes")
 
             print(f"🔍 图像文件验证通过: {os.path.basename(file_path)} ({file_size:,} bytes)")
+
+
 
     async def _call_api_with_retry(self, client: httpx.AsyncClient, url: str,
                                  headers: Dict, data: Dict) -> httpx.Response:
@@ -252,6 +258,8 @@ class PaddleOCRImageParser:
             raise last_exception
         else:
             raise Exception("图像API调用重试失败")
+
+
 
     def _convert_image_result_to_parsed_document(self, paddle_result: Dict[str, Any], file_path: str) -> ParsedDocument:
         """
@@ -406,6 +414,8 @@ class PaddleOCRImageParser:
             logger.error(f"转换PaddleOCR图像结果失败: {str(e)}")
             raise Exception(f"转换图像解析结果失败: {str(e)}")
 
+
+
     def _determine_block_type_from_content(self, content: str) -> str:
         """
         根据内容特征判断块类型
@@ -433,6 +443,8 @@ class PaddleOCRImageParser:
         # 默认为段落
         return "paragraph"
 
+
+
     async def check_health(self) -> bool:
         """检查PaddleOCR图像API服务状态"""
         if not self.api_url:
@@ -451,6 +463,8 @@ class PaddleOCRImageParser:
             logger.warning(f"PaddleOCR图像API健康检查失败: {str(e)}")
             return False
 
+
+
     def validate_config(self) -> bool:
         """验证PaddleOCR图像API配置"""
         if not self.api_url:
@@ -464,9 +478,13 @@ class PaddleOCRImageParser:
         logger.info("PaddleOCR图像API配置验证通过")
         return True
 
+
+
     def get_supported_formats(self) -> List[str]:
         """获取支持的图像格式列表"""
         return list(self.supported_formats)
+
+
 
     def get_processing_stats(self) -> Dict[str, Any]:
         """获取处理器统计信息"""
