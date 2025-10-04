@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -13,7 +12,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from src.api.endpoints import router as api_router
+from src.api.metrics import router as metrics_router
 from src.core.file_manager import FileManager
+from src.core.logging import setup_logging
+from src.core.settings import get_settings
 from src.data_masking.maskers.document_masker import DocumentMasker
 from src.doc_postprocess.core.output_manager import OutputManager
 from src.doc_preprocess.core.router import ProcessingRouter
@@ -27,16 +29,20 @@ logger = logging.getLogger(__name__)
 def create_app() -> FastAPI:
     """Build and configure the FastAPI application."""
     load_dotenv()
+    settings = get_settings()
 
-    ttl_minutes = int(os.getenv("FILE_RETENTION_MINUTES", 10))
+    setup_logging(log_level=settings.log_level, log_format=settings.log_format)
 
-    file_manager = FileManager(ttl_minutes=ttl_minutes)
+    file_manager = FileManager(
+        ttl_minutes=settings.file_retention_minutes,
+        cleanup_interval=settings.cleanup_interval_seconds,
+    )
     document_masker = DocumentMasker()
-    docling_parser = DoclingDocumentParser()
-    processing_router = ProcessingRouter()
+    docling_parser = DoclingDocumentParser(settings)
+    processing_router = ProcessingRouter(settings)
 
-    upload_dir = Path("data/uploads")
-    output_dir = Path("data/outputs")
+    upload_dir = settings.upload_dir
+    output_dir = settings.output_dir
     upload_dir.mkdir(parents=True, exist_ok=True)
     output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -66,6 +72,7 @@ def create_app() -> FastAPI:
         app.state.masking_service = masking_service
         app.state.upload_dir = upload_dir
         app.state.output_dir = output_dir
+        app.state.settings = settings
         try:
             yield
         finally:
@@ -91,6 +98,7 @@ def create_app() -> FastAPI:
         app.mount("/static", StaticFiles(directory="static"), name="static")
 
     app.include_router(api_router)
+    app.include_router(metrics_router)
     app.include_router(web_router)
 
     @app.get("/")

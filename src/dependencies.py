@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import Request
 
 from src.core.file_manager import FileManager
+from src.core.settings import AppSettings
 from src.data_masking.maskers.document_masker import DocumentMasker
 from src.doc_postprocess.core.output_manager import OutputManager
 from src.doc_preprocess.core.router import ProcessingRouter
@@ -41,3 +42,7 @@ def get_processing_router(request: Request) -> ProcessingRouter:
 
 def get_output_manager(request: Request) -> OutputManager:
     return _require_state_attr(request, "output_manager")
+
+
+def get_app_settings(request: Request) -> AppSettings:
+    return _require_state_attr(request, "settings")

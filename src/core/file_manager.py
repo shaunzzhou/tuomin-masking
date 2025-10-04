@@ -6,11 +6,14 @@
 import os
 import asyncio
 import logging
+import time
 import uuid
 from datetime import datetime
 from typing import Dict, Any, Optional
 from pathlib import Path
 from dataclasses import dataclass
+
+from src.core.metrics import record_cleanup_run, update_active_files
 
 logger = logging.getLogger(__name__)
 
@@ -85,6 +88,7 @@ class FileManager:
         )
 
         self.file_metadata[file_id] = metadata
+        update_active_files(len(self.file_metadata))
 
         logger.info(f"文件保存成功:{original_filename}->{file_id}, TTL:{self.ttl_seconds}秒")
 
@@ -149,6 +153,7 @@ class FileManager:
 
     async def cleanup_expired_files(self):
         """清理过期文件"""
+        sweep_started = time.perf_counter()
         current_time = datetime.now().timestamp()
         expired_files = []
 
@@ -158,6 +163,9 @@ class FileManager:
                 expired_files.append(file_id)
 
         if not expired_files:
+            duration = time.perf_counter() - sweep_started
+            record_cleanup_run(0, 0, duration)
+            update_active_files(len(self.file_metadata))
             return
 
         logger.info(f"发现{len(expired_files)}个过期文件，开始清理")
@@ -179,8 +187,17 @@ class FileManager:
                 cleanup_stats["errors"].append(f"{file_id}:{str(e)}")
                 logger.error(f"清理文件失败{file_id}:{str(e)}")
 
-        logger.info(f"清理完成:成功{cleanup_stats['deleted_files']}个, "
-                   f"失败{cleanup_stats['failed_files']}个")
+        record_cleanup_run(
+            files_deleted=cleanup_stats["deleted_files"],
+            files_failed=cleanup_stats["failed_files"],
+            duration_seconds=time.perf_counter() - sweep_started,
+        )
+        update_active_files(len(self.file_metadata))
+
+        logger.info(
+            f"清理完成:成功{cleanup_stats['deleted_files']}个, "
+            f"失败{cleanup_stats['failed_files']}个"
+        )
 
 
 
@@ -219,6 +236,7 @@ class FileManager:
 
             # 从元数据中删除
             del self.file_metadata[file_id]
+            update_active_files(len(self.file_metadata))
 
             logger.info(f"文件安全删除成功:{file_id}({metadata.original_filename})")
 

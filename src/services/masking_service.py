@@ -10,6 +10,7 @@ from typing import Any, Dict, Optional
 
 from src.core.file_manager import FileManager
 from src.core.logging import RequestLogger
+from src.core.metrics import record_mask_request
 from src.core.schemas import (
     ApiResponse,
     MaskedBlock,
@@ -74,6 +75,7 @@ class MaskingService:
 
         masking_options = masking_options or {}
         file_id: Optional[str] = None
+        overall_started = time.perf_counter()
 
         try:
             file_id, file_path = await self.file_manager.save_file_with_ttl(
@@ -140,6 +142,8 @@ class MaskingService:
 
             await self.file_manager.update_file_status(file_id, "completed")
 
+            record_mask_request("success", time.perf_counter() - overall_started)
+
             return MaskingServiceResult(
                 api_response=api_response,
                 masking_result=masking_result,
@@ -152,11 +156,13 @@ class MaskingService:
             # Already a service error; make sure uploaded artefacts are cleaned.
             if file_id:
                 await self.file_manager.immediate_cleanup(file_id)
+            record_mask_request("failed", time.perf_counter() - overall_started)
             raise
         except Exception as exc:  # noqa: BLE001
             if file_id:
                 await self.file_manager.immediate_cleanup(file_id)
             logger.exception("Masking pipeline failed")
+            record_mask_request("failed", time.perf_counter() - overall_started)
             raise MaskingServiceError(str(exc)) from exc
 
     def _apply_masking(

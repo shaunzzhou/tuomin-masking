@@ -69,6 +69,14 @@ uv run python dev_scripts/test_complete_image_masking.py
 
 当脚本稳定可自动化时，建议转化为 pytest 并移入 `tests/`。
 
+## 运行配置与可观测性
+- **可写目录**：服务会在 `UPLOAD_DIR`（默认 `data/uploads`）、`OUTPUT_DIR`（默认 `data/outputs`）、`OCR_DEBUG_DIR`（默认 `data/ocr`）以及 `DEBUG_DIR`（默认 `data/debug`）下创建文件，请确保部署节点对这些路径具备读写权限。
+- **外部依赖**：Docling 与 Paddle OCR HTTP API 地址、Key 由 `.env` / 环境变量提供（`DOCLING_API_URL|KEY`、`PADDLE_OCR_API_URL|KEY`）。`ProcessingRouter` 会按置信度在 Docling、Paddle OCR、magic-pdf 间自动切换。
+- **配置加载**：所有运行参数通过 `AppSettings`（基于 Pydantic Settings）集中管理，支持通过依赖注入在测试中覆盖。
+- **日志**：默认输出 JSON 结构化日志，可通过 `LOG_LEVEL`、`LOG_FORMAT=plain`、`LOG_FILE` 调整。核心日志命名空间包括 `masking_service.requests`、`masking_service.file_cleanup`、`masking_service.security`。
+- **指标**：若 `METRICS_ENABLED=true`（默认），FastAPI 将暴露 `/metrics`（Prometheus 格式），包含请求总数/耗时、文件清理统计等；关闭时返回 404。
+- **健康检查**：`/health` 会校验文件管理器、遮挡器、Docling 解析器是否可用；若 Docling 配置失效则状态标记为 degraded。
+
 ## Web UI
 - 服务内置了一个基础前端（`/`），上传后直接调用共享的 `MaskingService`，与 `/api/v1/mask` 走同一条处理链。
 - Web UI 主要用于内网/调试场景，不暴露 API Key；生产部署时如需独立前端，可将其拆分为单独应用并通过 API 交互。
