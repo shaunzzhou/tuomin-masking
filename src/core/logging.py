@@ -70,8 +70,8 @@ class RequestLogger:
             **kwargs,
         )
 
-    def log_docling_parsing(self, status: str, **kwargs):
-        self.log_stage("docling_parsing", status, **kwargs)
+    def log_parsing(self, status: str, **kwargs):
+        self.log_stage("parsing", status, **kwargs)
 
     def log_ai_masking(self, status: str, **kwargs):
         self.log_stage("ai_masking", status, **kwargs)

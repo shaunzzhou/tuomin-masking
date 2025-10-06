@@ -1,5 +1,5 @@
 """
-Word文档生成器
+DOCX文档生成器
 """
 
 import logging
@@ -11,8 +11,8 @@ from src.core.schemas import MaskingResult
 logger = logging.getLogger(__name__)
 
 
-class WordGenerator(BaseDocumentGenerator):
-    """Word文档生成器"""
+class DOCXGenerator(BaseDocumentGenerator):
+    """DOCX文档生成器"""
 
     def get_file_extension(self) -> str:
         return '.docx'
@@ -25,7 +25,7 @@ class WordGenerator(BaseDocumentGenerator):
         **kwargs
         ) -> Path:
         """
-        生成Word文档
+        生成DOCX文档
 
         Args:
             masking_result: 脱敏结果
@@ -34,18 +34,18 @@ class WordGenerator(BaseDocumentGenerator):
             **kwargs: 其他参数
 
         Returns:
-            生成的Word文件路径
+            生成的DOCX文件路径
         """
         try:
             from docx import Document
             from docx.shared import Inches
         except ImportError:
-            logger.error("python-docx未安装, 无法生成Word文档")
+            logger.error("python-docx未安装, 无法生成DOCX文档")
             raise ImportError("需要安装python-docx: pip install python-docx")
 
         output_file = self.get_output_path(file_id)
 
-        # 创建Word文档
+        # 创建DOCX文档
         doc = Document()
 
         # 处理文档块
@@ -71,7 +71,7 @@ class WordGenerator(BaseDocumentGenerator):
         # 保存文档
         doc.save(str(output_file))
 
-        logger.info(f"Word文档已生成:{output_file}")
+        logger.info(f"DOCX文档已生成:{output_file}")
         return output_file
 
     def _clean_content(self, content: str) -> str:

@@ -83,7 +83,7 @@ class MaskingService:
             )
 
             if request_logger:
-                request_logger.log_docling_parsing("start")
+                request_logger.log_parsing("start")
 
             parse_started = time.perf_counter()
             parsed_document = await self.processing_router.route_document(str(file_path))
@@ -93,7 +93,7 @@ class MaskingService:
                 raise MaskingServiceError("文档解析失败")
 
             if request_logger:
-                request_logger.log_docling_parsing(
+                request_logger.log_parsing(
                     "end",
                     duration=round(parse_duration, 3),
                     document_blocks=len(parsed_document.document_blocks),
@@ -319,11 +319,11 @@ class MaskingService:
                         "output_path", output_files.get("masked_document", "")
                     )
                     masked_content = f"PDF文件已生成: {file_path}"
-                elif document_type == "word":
+                elif document_type == "docx":
                     file_path = output_files.get(
                         "output_path", output_files.get("masked_document", "")
                     )
-                    masked_content = f"Word文件已生成: {file_path}"
+                    masked_content = f"DOCX文件已生成: {file_path}"
                 else:
                     file_path = output_files.get(
                         "output_path", output_files.get("masked_document", "")

@@ -12,7 +12,7 @@ logger = logging.getLogger(__name__)
 class OutputFormat(Enum):
     """支持的输出格式"""
     PDF = "pdf"
-    WORD = "word"
+    WORD = "docx"
     IMAGE = "image"
     MARKDOWN = "markdown"
     PPTX = "pptx"
@@ -92,7 +92,7 @@ class FormatDetector:
         """获取对应的生成器类名"""
         generators = {
             OutputFormat.PDF: 'PDFGenerator',
-            OutputFormat.WORD: 'WordGenerator',
+            OutputFormat.WORD: 'DOCXGenerator',
             OutputFormat.IMAGE: 'ImageGenerator',
             OutputFormat.MARKDOWN: 'MarkdownGenerator',
             OutputFormat.PPTX: 'PPTXGenerator'

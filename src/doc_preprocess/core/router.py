@@ -14,7 +14,7 @@ from ..pdf.magic_pdf import process_pdf_file
 from ...core.schemas import ParsedDocument, DocumentBlock
 
 try:
-    from ..office.docx_structure import DocxStructureExtractor
+    from ..docx.docx_structure import DocxStructureExtractor
 except ImportError:  # pragma: no cover - optional dependency
     DocxStructureExtractor = None
 
@@ -52,7 +52,7 @@ class ProcessingRouter:
         if file_type == "image":
             return await self._process_image_file(file_path)
         if file_type in {"docx", "pptx"}:
-            return await self._process_office_file(file_path)
+            return await self._process_docx_file(file_path)
         raise ValueError(f"不支持的文件格式: {file_type}")
 
     def _detect_file_type(self, file_path: Path) -> str:
@@ -171,12 +171,12 @@ class ProcessingRouter:
             warnings=["图像文件需要OCR处理，建议使用PaddleOCR"],
         )
 
-    async def _process_office_file(self, file_path: str) -> ParsedDocument:
+    async def _process_docx_file(self, file_path: str) -> ParsedDocument:
         """
-        处理Office文件 (DOCX、PPTX等)
+        处理DOCX文件 (Word)
 
         Args:
-            file_path: Office文件路径
+            file_path: DOCX文件路径
 
         Returns:
             ParsedDocument: 处理结果
@@ -184,7 +184,7 @@ class ProcessingRouter:
         if not self.docx_extractor:
             raise NotImplementedError("DOCX处理未启用，请安装python-docx后重试")
 
-        logger.info("处理Office文件 - 使用DOCX结构提取器")
+        logger.info("处理DOCX文件 - 使用DOCX结构提取器")
 
         try:
             extraction = self.docx_extractor.extract(file_path)
