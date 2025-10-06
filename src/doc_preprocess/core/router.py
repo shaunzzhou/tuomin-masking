@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Dict, Any
+from typing import Any, Dict, List
 
 from src.core.settings import AppSettings, get_settings
 from ..pdf.docling import DoclingDocumentParser
@@ -14,9 +14,9 @@ from ..pdf.magic_pdf import process_pdf_file
 from ...core.schemas import ParsedDocument, DocumentBlock
 
 try:
-    from ..office.docx_masker import DocxMaskingEngine
+    from ..office.docx_structure import DocxStructureExtractor
 except ImportError:  # pragma: no cover - optional dependency
-    DocxMaskingEngine = None
+    DocxStructureExtractor = None
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +29,15 @@ class ProcessingRouter:
         self.docling_parser = DoclingDocumentParser(self.settings)
         self.paddle_ocr_parser = PaddleOCRDocumentParser(self.settings)
         self.paddle_ocr_image_parser = PaddleOCRImageParser(self.settings)
+        if DocxStructureExtractor is None:
+            logger.warning("未安装python-docx，DOCX解析将不可用")
+            self.docx_extractor = None
+        else:
+            try:
+                self.docx_extractor = DocxStructureExtractor()
+            except Exception as exc:  # pragma: no cover - defensive
+                logger.warning("DOCX解析器初始化失败: %s", exc)
+                self.docx_extractor = None
         self.confidence_threshold = self.settings.confidence_threshold
         self.preferred_processor = self.settings.preferred_pdf_processor
         self.force_magic_pdf = self.settings.force_magic_pdf
@@ -172,35 +181,41 @@ class ProcessingRouter:
         Returns:
             ParsedDocument: 处理结果
         """
-        if not self.docx_masking_engine:
+        if not self.docx_extractor:
             raise NotImplementedError("DOCX处理未启用，请安装python-docx后重试")
 
-        logger.info("处理Office文件 - 使用DOCX脱敏引擎")
+        logger.info("处理Office文件 - 使用DOCX结构提取器")
 
         try:
-            masking_result = self.docx_masking_engine.mask_document(file_path)
+            extraction = self.docx_extractor.extract(file_path)
         except Exception as exc:
-            logger.error(f"DOCX解析或脱敏失败: {exc}")
+            logger.error("DOCX解析失败: %s", exc)
             raise
 
         document_blocks: List[DocumentBlock] = []
-        for idx, run_slice in enumerate(masking_result.extraction.runs):
-            masked_text = run_slice.run.text or ""
-            if not masked_text.strip():
+        run_metadata: Dict[int, Dict[str, Any]] = {}
+        for idx, run_slice in enumerate(extraction.runs):
+            text = run_slice.text or ""
+            if not text.strip():
                 continue
 
             metadata = {
                 "container": run_slice.container,
                 **run_slice.metadata,
-                "original_text": run_slice.text,
                 "run_index": idx,
+            }
+
+            run_metadata[idx] = {
+                "run": run_slice.run,
+                "container": run_slice.container,
+                "metadata": run_slice.metadata,
             }
 
             block = DocumentBlock(
                 block_id=f"docx_run_{idx}",
                 block_type="paragraph",
                 processing_type="text",
-                content=masked_text,
+                content=text,
                 level=0,
                 confidence=1.0,
                 metadata=metadata,
@@ -211,14 +226,13 @@ class ProcessingRouter:
             "file_type": "docx",
             "processing_method": "docx",
             "original_filename": Path(file_path).name,
-            "docx_entities": masking_result.masking_info,
-            "docx_document": masking_result.extraction.document,
+            "docx_document": extraction.document,
+            "docx_runs": run_metadata,
         }
 
         processing_stats = {
             "total_blocks": len(document_blocks),
-            "text_extraction_confidence": 1.0,
-            "total_entities": len(masking_result.masking_info),
+            "text_extraction_confidence": 1.0
         }
 
         return ParsedDocument(
