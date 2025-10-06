@@ -8,13 +8,20 @@ import os
 import sys
 from pathlib import Path
 
-# 设置环境变量
-os.environ["PADDLE_OCR_API_URL"] = "https://api.ai.antalpha.com/v1/paddleOCR/ocr"
-os.environ["PADDLE_OCR_API_KEY"] = "test-api-key-for-development"
+# 设置OCR API环境变量（必要时覆盖为测试值）
+os.environ.setdefault("PADDLE_OCR_API_URL", "https://api.ai.antalpha.com/v1/paddleOCR/ocr")
+os.environ.setdefault("PADDLE_OCR_API_KEY", "test-api-key-for-development")
 
-# 添加项目根目录到Python路径
-project_root = Path(__file__).parent
-sys.path.insert(0, str(project_root))
+from dev_scripts._paths import (
+    PROJECT_ROOT,
+    DATA_DIR,
+    SAMPLES_DIR,
+    DEV_OUTPUT_DIR,
+    DEBUG_DIR,
+    UPLOADS_DIR,
+)
+
+sys.path.insert(0, str(PROJECT_ROOT))
 
 from src.doc_preprocess.image.ocr_parser import PaddleOCRImageParser
 
@@ -23,7 +30,7 @@ async def test_coordinate_fix():
     """测试坐标修复效果"""
     
     # 测试图像路径-使用原始图像文件
-    test_image = "data/uploads/c8e74f26-6319-45e7-987d-15f54e8d12ac.png"
+    test_image = str((SAMPLES_DIR / "debug_page_1.png").resolve())
     
     if not os.path.exists(test_image):
         print(f"测试图像不存在: {test_image}")
@@ -83,7 +90,7 @@ async def test_coordinate_fix():
                 print(f"...还有{len(parsed_doc.document_blocks) - 5}个文本块")
             
             print("调试图像生成位置:")
-            debug_dir = "data/debug/ocr_coordinates"
+            debug_dir = str((DEBUG_DIR / "ocr_coordinates").resolve())
             base_name = Path(test_image).stem
             print(f"标准OCR框: {debug_dir}/{base_name}_ocr_boxes.png")
             print(f"详细调试图: {debug_dir}/{base_name}_detailed_debug.png")

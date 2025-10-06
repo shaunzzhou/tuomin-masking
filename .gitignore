@@ -54,7 +54,9 @@ uploads/
 outputs/
 temp/
 logs/
+src/data
 data/cache/
+data/
 *.pkl
 *.log
 document_masking.log
@@ -69,4 +71,9 @@ masking_map.pkl
 # Development files
 debug_*.png
 debug_*.pdf
+debug_*.docx
+debug_*.pptx
 *.tmp
+*.tmp
+
+/data/

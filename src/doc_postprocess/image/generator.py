@@ -5,7 +5,7 @@
 import logging
 import os
 from pathlib import Path
-from typing import Dict, Any
+from typing import Dict
 from datetime import datetime
 
 from ..core.base_generator import BaseDocumentGenerator
@@ -19,11 +19,12 @@ logger = logging.getLogger(__name__)
 class ImageGenerator(BaseDocumentGenerator):
     """图像生成器 - 集成图像脱敏后处理"""
 
-    def __init__(self, output_base_dir: Path):
+    def __init__(self, output_base_dir: Path, upload_base_dir: Path):
         """初始化图像生成器"""
         super().__init__(output_base_dir)
         self.masking_converter = MaskingResultToImageConverter()
         self.postprocessor = ImagePostProcessor()
+        self.upload_base_dir = Path(upload_base_dir).resolve()
 
     def get_file_extension(self) -> str:
         return '.jpg'  # 使用jpg而不是png
@@ -64,9 +65,9 @@ class ImageGenerator(BaseDocumentGenerator):
             print(f"🎯 准备遮挡项目: {len(image_masking_items)} 个")
 
             # 3. 执行图像后处理
-            output_file = self.get_output_path(file_id)
-            output_dir = output_file.parent
-            base_filename = output_file.stem
+            output_dir = self.output_dir / file_id  # 每个任务单独目录，避免文件名冲突
+            output_dir.mkdir(parents=True, exist_ok=True)
+            base_filename = Path(original_filename).stem if original_filename else file_id
 
             result = self.postprocessor.process_masked_image(
                 str(original_image_path),
@@ -84,12 +85,20 @@ class ImageGenerator(BaseDocumentGenerator):
                 md_file_path = self._generate_markdown_file(masking_result, output_dir, base_filename)
                 print(f"📝 Markdown文件生成完成: {md_file_path}")
 
+                mask_report = result["output_files"].get("mask_report")
+                mask_report_path = Path(mask_report) if mask_report else None
+
                 logger.info(f"图像后处理完成 - 图像: {masked_image_path}, MD: {md_file_path}")
 
-                return {
+                response = {
                     "image": masked_image_path,
                     "markdown": md_file_path
                 }
+
+                if mask_report_path:
+                    response["mask_report"] = mask_report_path
+
+                return response
             else:
                 error_msg = result.get("error", "图像后处理失败")
                 logger.error(f"图像后处理失败: {error_msg}")
@@ -98,7 +107,7 @@ class ImageGenerator(BaseDocumentGenerator):
         except Exception as e:
             logger.error(f"图像生成失败: {str(e)}")
             # 降级：创建简单的文本图像和MD文件
-            return self._create_fallback_files(masking_result, file_id)
+            return self._create_fallback_files(masking_result, file_id, original_filename)
 
     def _generate_markdown_file(self, masking_result: MaskingResult, output_dir: Path, base_filename: str) -> Path:
         """
@@ -161,7 +170,7 @@ class ImageGenerator(BaseDocumentGenerator):
 
         return md_file_path
 
-    def _create_fallback_files(self, masking_result: MaskingResult, file_id: str) -> Dict[str, Path]:
+    def _create_fallback_files(self, masking_result: MaskingResult, file_id: str, original_filename: str | None) -> Dict[str, Path]:
         """创建降级文件（图像 + MD）"""
         print("🔄 使用降级生成方案...")
 
@@ -171,9 +180,9 @@ class ImageGenerator(BaseDocumentGenerator):
             logger.error("Pillow未安装，无法生成图像")
             raise ImportError("需要安装Pillow: pip in stall Pillow")
 
-        output_file = self.get_output_path(file_id)
-        output_dir = output_file.parent
-        base_filename = output_file.stem
+        output_dir = self.output_dir / file_id
+        output_dir.mkdir(parents=True, exist_ok=True)
+        base_filename = Path(original_filename).stem if original_filename else file_id
 
         # 创建降级图像
         img_width, img_height = 800, 1000
@@ -212,30 +221,43 @@ class ImageGenerator(BaseDocumentGenerator):
 
     def _find_original_image_file(self, file_id: str, original_filename: str = None) -> str:
         """查找原始图像文件"""
-        # 可能的位置
-        possible_locations = [
-            f"data / uploads/{file_id}",
-            f"data / uploads/{file_id}.png",
-            f"data / uploads/{file_id}.jpg",
-            f"data / uploads/{file_id}.jpeg",
-        ]
+        uploads_dir = self.upload_base_dir
+
+        candidate_paths: list[Path] = []
+
+        def add_candidate(path: Path) -> None:
+            if path and path not in candidate_paths:
+                candidate_paths.append(path)
+
+        # 先尝试直接通过file_id匹配
+        add_candidate(uploads_dir / file_id)
+        for ext in (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"):
+            add_candidate(uploads_dir / f"{file_id}{ext}")
+
+        # 如果FileManager保存了带扩展名的UUID文件，glob可以直接找到
+        for match in uploads_dir.glob(f"{file_id}.*"):
+            add_candidate(match)
 
         if original_filename:
-            # 尝试按原始文件名查找
-            possible_locations.extend([
-                f"data / uploads/{original_filename}",
-                f"data / uploads/{Path(original_filename).stem}",
-                f"data / uploads/{Path(original_filename).stem}.png",
-                f"data / uploads/{Path(original_filename).stem}.jpg",
-            ])
+            original_name = Path(original_filename).name
+            stem = Path(original_name).stem
+            add_candidate(uploads_dir / original_name)
+            add_candidate(uploads_dir / stem)
+            for ext in (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"):
+                add_candidate(uploads_dir / f"{stem}{ext}")
 
-        # 检查文件是否存在
-        for location in possible_locations:
-            if os.path.exists(location):
-                print(f"🔍 找到原始图像文件: {location}")
-                return location
+            for match in uploads_dir.glob(f"{stem}.*"):
+                add_candidate(match)
 
-        print(f"❌ 无法找到原始图像文件，尝试过的位置: {possible_locations}")
+        for candidate in candidate_paths:
+            if candidate.exists():
+                print(f"🔍 找到原始图像文件: {candidate}")
+                return str(candidate)
+
+        print("❌ 无法找到原始图像文件，尝试过的位置:")
+        for candidate in candidate_paths:
+            print(f"  - {candidate}")
+        print(f"📂 上传目录: {uploads_dir}")
         return None
 
     def _prepare_image_masking_data(self, masking_result: MaskingResult) -> list:

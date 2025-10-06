@@ -12,6 +12,7 @@ from ..pdf.generator import PDFGenerator
 from ..word.generator import WordGenerator
 from ..word.native_writer import DocxNativeWriter
 from ..image.generator import ImageGenerator
+from ..pptx.generator import PPTXGenerator
 
 logger = logging.getLogger(__name__)
 
@@ -19,15 +20,18 @@ logger = logging.getLogger(__name__)
 class OutputManager:
     """文档后处理输出管理器"""
 
-    def __init__(self, output_base_dir: Path):
+    def __init__(self, output_base_dir: Path, upload_base_dir: Path):
         """
         初始化输出生成器
 
         Args:
             output_base_dir: 输出根目录
+            upload_base_dir: 上传文件根目录，用于图像后处理回读原始文件
         """
         self.output_base_dir = Path(output_base_dir)
         self.output_base_dir.mkdir(parents=True, exist_ok=True)
+        self.upload_base_dir = Path(upload_base_dir)
+        self.upload_base_dir.mkdir(parents=True, exist_ok=True)
 
         # 初始化格式检测器
         self.format_detector = FormatDetector()
@@ -37,6 +41,7 @@ class OutputManager:
             OutputFormat.PDF: PDFGenerator(self.output_base_dir),
             OutputFormat.WORD: WordGenerator(self.output_base_dir),
             OutputFormat.IMAGE: ImageGenerator(self.output_base_dir),
+            OutputFormat.PPTX: PPTXGenerator(self.output_base_dir),
         }
         self.docx_native_writer = DocxNativeWriter(self.output_base_dir)
 
@@ -111,6 +116,11 @@ class OutputManager:
                         "document_type": output_format.value,
                         "output_format": "dual"  # 标识为双文件输出
                     }
+
+                    mask_report = generator_result.get("mask_report")
+                    if mask_report:
+                        output_info["mask_report"] = mask_report.name
+                        output_info["mask_report_path"] = str(mask_report)
                 else:
                     # 降级处理，如果返回的是单个路径
                     output_info = {

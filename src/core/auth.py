@@ -3,11 +3,15 @@ API认证模块
 提供APIKey认证功能
 """
 
-import os
-from typing import List
-from fastapi import HTTPException, Depends
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from __future__ import annotations
+
 import logging
+from typing import List
+
+from fastapi import Depends, HTTPException
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+
+from src.core.settings import AppSettings, get_settings
 
 logger = logging.getLogger(__name__)
 
@@ -15,20 +19,18 @@ logger = logging.getLogger(__name__)
 security = HTTPBearer()
 
 
-def get_valid_api_keys() -> List[str]:
+def get_valid_api_keys(settings: AppSettings | None = None) -> List[str]:
     """获取有效的API密钥列表"""
-    api_keys_str = os.getenv("API_KEYS", "")
-    if not api_keys_str:
+
+    settings = settings or get_settings()
+    keys = settings.api_keys
+
+    if not keys:
         logger.warning("没有配置API_KEYS环境变量, API认证将被禁用")
         return []
 
-    keys = [key.strip() for key in api_keys_str.split(",") if key.strip()]
     logger.info(f"加载了{len(keys)}个API密钥")
     return keys
-
-
-# 全局API密钥列表
-VALID_API_KEYS = get_valid_api_keys()
 
 
 async def verify_api_key(credentials: HTTPAuthorizationCredentials = Depends(security)) -> str:
@@ -44,7 +46,9 @@ async def verify_api_key(credentials: HTTPAuthorizationCredentials = Depends(sec
     Raises:
         HTTPException: 认证失败时抛出401错误
     """
-    if not VALID_API_KEYS:
+    valid_api_keys = get_valid_api_keys()
+
+    if not valid_api_keys:
         # 如果没有配置API密钥，则跳过认证
         logger.warning("API认证被跳过: 未配置API_KEYS")
         return "no_auth_configured"
@@ -60,7 +64,7 @@ async def verify_api_key(credentials: HTTPAuthorizationCredentials = Depends(sec
         )
 
     api_key = credentials.credentials
-    if api_key not in VALID_API_KEYS:
+    if api_key not in valid_api_keys:
         logger.warning(f"无效的API密钥尝试:{api_key[:8]}...")
         raise HTTPException(
             status_code=401,
@@ -75,9 +79,9 @@ async def verify_api_key(credentials: HTTPAuthorizationCredentials = Depends(sec
     return api_key
 
 
-def is_auth_enabled() -> bool:
+def is_auth_enabled(settings: AppSettings | None = None) -> bool:
     """检查是否启用了API认证"""
-    return len(VALID_API_KEYS) > 0
+    return len(get_valid_api_keys(settings)) > 0
 
 
 class OptionalAuth:

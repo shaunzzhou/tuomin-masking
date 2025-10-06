@@ -4,7 +4,6 @@ PDF文档生成器
 
 import logging
 from pathlib import Path
-from typing import Dict, Any
 
 from ..core.base_generator import BaseDocumentGenerator
 from src.core.schemas import MaskingResult
