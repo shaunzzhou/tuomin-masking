@@ -13,6 +13,11 @@ from ..image.ocr_parser import PaddleOCRImageParser
 from ..pdf.magic_pdf import process_pdf_file
 from ...core.schemas import ParsedDocument, DocumentBlock
 
+try:
+    from ..office.docx_masker import DocxMaskingEngine
+except ImportError:  # pragma: no cover - optional dependency
+    DocxMaskingEngine = None
+
 logger = logging.getLogger(__name__)
 
 
@@ -158,9 +163,73 @@ class ProcessingRouter:
         )
 
     async def _process_office_file(self, file_path: str) -> ParsedDocument:
-        if self.docling_parser.validate_config():
-            return await self.docling_parser.parse_document(file_path)
-        raise Exception("Docling API未配置，无法处理Office文件")
+        """
+        处理Office文件 (DOCX、PPTX等)
+
+        Args:
+            file_path: Office文件路径
+
+        Returns:
+            ParsedDocument: 处理结果
+        """
+        if not self.docx_masking_engine:
+            raise NotImplementedError("DOCX处理未启用，请安装python-docx后重试")
+
+        logger.info("处理Office文件 - 使用DOCX脱敏引擎")
+
+        try:
+            masking_result = self.docx_masking_engine.mask_document(file_path)
+        except Exception as exc:
+            logger.error(f"DOCX解析或脱敏失败: {exc}")
+            raise
+
+        document_blocks: List[DocumentBlock] = []
+        for idx, run_slice in enumerate(masking_result.extraction.runs):
+            masked_text = run_slice.run.text or ""
+            if not masked_text.strip():
+                continue
+
+            metadata = {
+                "container": run_slice.container,
+                **run_slice.metadata,
+                "original_text": run_slice.text,
+                "run_index": idx,
+            }
+
+            block = DocumentBlock(
+                block_id=f"docx_run_{idx}",
+                block_type="paragraph",
+                processing_type="text",
+                content=masked_text,
+                level=0,
+                confidence=1.0,
+                metadata=metadata,
+            )
+            document_blocks.append(block)
+
+        document_info = {
+            "file_type": "docx",
+            "processing_method": "docx",
+            "original_filename": Path(file_path).name,
+            "docx_entities": masking_result.masking_info,
+            "docx_document": masking_result.extraction.document,
+        }
+
+        processing_stats = {
+            "total_blocks": len(document_blocks),
+            "text_extraction_confidence": 1.0,
+            "total_entities": len(masking_result.masking_info),
+        }
+
+        return ParsedDocument(
+            success=True,
+            document_blocks=document_blocks,
+            document_info=document_info,
+            processing_stats=processing_stats,
+            warnings=[],
+        )
+
+
 
     def _evaluate_parsing_quality(self, parsed_doc: ParsedDocument) -> float:
         if not parsed_doc.success:
