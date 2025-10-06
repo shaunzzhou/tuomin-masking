@@ -86,9 +86,7 @@ class MaskingService:
                 request_logger.log_docling_parsing("start")
 
             parse_started = time.perf_counter()
-            parsed_document = await self.processing_router.route_document(
-                str(file_path), str(self.output_dir)
-            )
+            parsed_document = await self.processing_router.route_document(str(file_path))
             parse_duration = time.perf_counter() - parse_started
 
             if not parsed_document.success:
