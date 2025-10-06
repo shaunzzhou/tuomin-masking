@@ -4,7 +4,6 @@
 
 import logging
 from pathlib import Path
-from typing import Dict, Any, List, Optional
 from enum import Enum
 
 logger = logging.getLogger(__name__)
@@ -16,6 +15,7 @@ class OutputFormat(Enum):
     WORD = "word"
     IMAGE = "image"
     MARKDOWN = "markdown"
+    PPTX = "pptx"
 
 
 class FormatDetector:
@@ -31,6 +31,7 @@ class FormatDetector:
             'jpeg': OutputFormat.IMAGE,
             'png': OutputFormat.IMAGE,
             'tiff': OutputFormat.IMAGE,
+            'pptx': OutputFormat.PPTX,
         }
 
     def detect_output_format(
@@ -69,7 +70,7 @@ class FormatDetector:
 
         # 3. 基于处理方法
         if processing_method == 'ocr' or has_image_content:
-            logger.info("检测到图像处理，选择PDF格式以保持布局")
+            logger.info("检测到图像处理, 选择PDF格式以保持布局")
             return OutputFormat.PDF
 
         # 4. 默认选择PDF（最通用）
@@ -82,7 +83,8 @@ class FormatDetector:
             OutputFormat.PDF: '.pdf',
             OutputFormat.WORD: '.docx',
             OutputFormat.IMAGE: '.png',
-            OutputFormat.MARKDOWN: '.md'
+            OutputFormat.MARKDOWN: '.md',
+            OutputFormat.PPTX: '.pptx'
         }
         return extensions.get(format_type, '.pdf')
 
@@ -92,6 +94,7 @@ class FormatDetector:
             OutputFormat.PDF: 'PDFGenerator',
             OutputFormat.WORD: 'WordGenerator',
             OutputFormat.IMAGE: 'ImageGenerator',
-            OutputFormat.MARKDOWN: 'MarkdownGenerator'
+            OutputFormat.MARKDOWN: 'MarkdownGenerator',
+            OutputFormat.PPTX: 'PPTXGenerator'
         }
         return generators.get(format_type, 'PDFGenerator')

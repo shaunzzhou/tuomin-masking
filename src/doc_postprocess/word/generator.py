@@ -4,7 +4,6 @@ Word文档生成器
 
 import logging
 from pathlib import Path
-from typing import Dict, Any
 
 from ..core.base_generator import BaseDocumentGenerator
 from src.core.schemas import MaskingResult
@@ -41,7 +40,7 @@ class WordGenerator(BaseDocumentGenerator):
             from docx import Document
             from docx.shared import Inches
         except ImportError:
-            logger.error("python-docx未安装，无法生成Word文档")
+            logger.error("python-docx未安装, 无法生成Word文档")
             raise ImportError("需要安装python-docx: pip install python-docx")
 
         output_file = self.get_output_path(file_id)

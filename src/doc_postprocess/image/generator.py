@@ -5,7 +5,7 @@
 import logging
 import os
 from pathlib import Path
-from typing import Dict, Any
+from typing import Dict
 from datetime import datetime
 
 from ..core.base_generator import BaseDocumentGenerator

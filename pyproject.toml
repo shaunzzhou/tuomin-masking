@@ -56,6 +56,7 @@ dependencies = [
     "requests>=2.32.0",
     "reportlab>=4.0.0",
     "python-docx>=0.8.11",
+    "python-pptx>=1.0.0",
     "simplejson>=3.19.2",
     "sortedcontainers>=2.4.0",
 ]
