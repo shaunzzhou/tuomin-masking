@@ -83,7 +83,7 @@ class MaskingService:
             )
 
             if request_logger:
-                request_logger.log_docling_parsing("start")
+                request_logger.log_parsing("start")
 
             parse_started = time.perf_counter()
             parsed_document = await self.processing_router.route_document(str(file_path))
@@ -93,7 +93,7 @@ class MaskingService:
                 raise MaskingServiceError("文档解析失败")
 
             if request_logger:
-                request_logger.log_docling_parsing(
+                request_logger.log_parsing(
                     "end",
                     duration=round(parse_duration, 3),
                     document_blocks=len(parsed_document.document_blocks),
@@ -189,6 +189,10 @@ class MaskingService:
         if not mask_result.get("success", False):
             raise MaskingServiceError(mask_result.get("message", "脱敏处理失败"))
 
+        # 如果是DOCX文件，则准备DOCX原始文档的更新
+        if parsed_document.document_info.get("processing_method") == "docx":
+            self._prepare_docx_native_update(parsed_document, mask_result)
+
         block_entities: Dict[str, list] = {}
         for entity_id, entity_info in mask_result.get("masking_info", {}).items():
             block_id = entity_info.get("block_id")
@@ -256,6 +260,32 @@ class MaskingService:
             document_info=parsed_document.document_info,
         )
 
+    def _prepare_docx_native_update(
+        self,
+        parsed_document: ParsedDocument,
+        mask_result: Dict[str, Any],
+    ) -> None:
+        """Collect masked text for DOCX runs so the native writer can update the original docx file."""
+
+        run_metadata = parsed_document.document_info.get("docx_runs", [])
+        masked_content_list = mask_result.get("masked_content_list", [])
+
+        docx_updates: list[Dict[str, Any]] = []
+
+        for index, masked_item in enumerate(masked_content_list):
+            if index >= len(parsed_document.document_blocks):
+                break
+            block = parsed_document.document_blocks[index]
+            run_index = (block.metadata or {}).get("run_index")
+            if run_index is None or run_index >= len(run_metadata):
+                continue
+            docx_updates.append({
+                "run_index": run_index,
+                "content": masked_item.get("content", "")
+            })
+
+        parsed_document.document_info["docx_masked_content"] = docx_updates
+
     async def _generate_api_response(
         self,
         *,
@@ -289,6 +319,11 @@ class MaskingService:
                         "output_path", output_files.get("masked_document", "")
                     )
                     masked_content = f"PDF文件已生成: {file_path}"
+                elif document_type == "docx":
+                    file_path = output_files.get(
+                        "output_path", output_files.get("masked_document", "")
+                    )
+                    masked_content = f"DOCX文件已生成: {file_path}"
                 else:
                     file_path = output_files.get(
                         "output_path", output_files.get("masked_document", "")

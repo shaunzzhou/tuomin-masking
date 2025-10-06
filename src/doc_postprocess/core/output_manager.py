@@ -9,8 +9,8 @@ from typing import Dict, Any
 from src.core.schemas import MaskingResult
 from .format_detector import FormatDetector, OutputFormat
 from ..pdf.generator import PDFGenerator
-from ..word.generator import WordGenerator
-from ..word.native_writer import DocxNativeWriter
+from ..docx.generator import DOCXGenerator
+from ..docx.native_writer import DocxNativeWriter
 from ..image.generator import ImageGenerator
 from ..pptx.generator import PPTXGenerator
 
@@ -39,8 +39,8 @@ class OutputManager:
         # 初始化文档生成器
         self.generators = {
             OutputFormat.PDF: PDFGenerator(self.output_base_dir),
-            OutputFormat.WORD: WordGenerator(self.output_base_dir),
-            OutputFormat.IMAGE: ImageGenerator(self.output_base_dir),
+            OutputFormat.WORD: DOCXGenerator(self.output_base_dir),
+            OutputFormat.IMAGE: ImageGenerator(self.output_base_dir,self.upload_base_dir),
             OutputFormat.PPTX: PPTXGenerator(self.output_base_dir),
         }
         self.docx_native_writer = DocxNativeWriter(self.output_base_dir)
