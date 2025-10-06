@@ -76,14 +76,16 @@ class PaddleOCRImageParser:
                 with open(file_path, "rb") as f:
                     file_content = f.read()
                     file_base64 = base64.b64encode(file_content).decode('utf-8')
+                    # file_base64 = base64.b64encode(file_content).decode('utf-8')
 
-                suffix = Path(file_path).suffix.lower().lstrip('.') or 'png'
-                mime_prefix = f"image/{suffix}"
-                data_uri = f"data:{mime_prefix};base64,{file_base64}"
+
+                # suffix = Path(file_path).suffix.lower().lstrip('.') or 'png'
+                # mime_prefix = f"image/{suffix}"
+                # data_uri = f"data:{mime_prefix};base64,{file_base64}"
 
                 # 图像文件类型参数
                 request_data = {
-                    "file": data_uri,
+                    "file": file_base64,
                     "fileType": 1,  # 图像文件
                     "visualize": False,
                     # 添加自定义OCR参数以提高坐标准确性

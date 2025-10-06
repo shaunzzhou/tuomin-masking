@@ -70,3 +70,5 @@ masking_map.pkl
 debug_*.png
 debug_*.pdf
 *.tmp
+
+/data/
