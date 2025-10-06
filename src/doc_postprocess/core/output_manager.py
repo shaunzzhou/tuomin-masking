@@ -40,7 +40,7 @@ class OutputManager:
         self.generators = {
             OutputFormat.PDF: PDFGenerator(self.output_base_dir),
             OutputFormat.WORD: WordGenerator(self.output_base_dir),
-            OutputFormat.IMAGE: ImageGenerator(self.output_base_dir),
+            OutputFormat.IMAGE: ImageGenerator(self.output_base_dir,self.upload_base_dir),
             OutputFormat.PPTX: PPTXGenerator(self.output_base_dir),
         }
         self.docx_native_writer = DocxNativeWriter(self.output_base_dir)

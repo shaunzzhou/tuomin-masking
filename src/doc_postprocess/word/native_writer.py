@@ -18,6 +18,8 @@ class DocxNativeWriter:
         self.output_dir.mkdir(parents=True, exist_ok=True)
 
     def write(self, masking_result: MaskingResult, file_id: str) -> Path:
+        self._apply_masked_content(masking_result)
+
         doc = masking_result.document_info.get("docx_document")
         if doc is None:
             raise ValueError("docx_document missing from masking_result.document_info")
@@ -28,6 +30,36 @@ class DocxNativeWriter:
 
         # Remove the document object to avoid accidental serialization
         masking_result.document_info.pop("docx_document", None)
+        masking_result.document_info.pop("docx_runs", None)
+        masking_result.document_info.pop("docx_masked_content", None)
         masking_result.document_info["masked_docx_path"] = str(output_path)
 
         return output_path
+
+    def _apply_masked_content(self, masking_result: MaskingResult) -> None:
+        doc = masking_result.document_info.get("docx_document")
+        extraction_runs = masking_result.document_info.get("docx_runs", {})
+
+        if not doc or not extraction_runs:
+            logger.warning("DOCX原始运行信息缺失，跳过写回脱敏内容")
+            return
+
+        masked_items = masking_result.document_info.get("docx_masked_content")
+        if not masked_items:
+            logger.warning("未找到DOCX脱敏内容，跳过写回")
+            return
+
+        for item in masked_items:
+            run_index = item.get("run_index")
+            new_text = item.get("content", "")
+            run_info = extraction_runs.get(run_index)
+            if not run_info:
+                logger.warning("无法写回DOCX运行: %s", run_index)
+                continue
+
+            run = run_info.get("run")
+            if run is None:
+                logger.warning("DOCX运行对象缺失: %s", run_index)
+                continue
+
+            run.text = new_text
