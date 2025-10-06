@@ -7,21 +7,22 @@ import os
 import httpx
 import asyncio
 import logging
+from pathlib import Path
 from typing import Dict
 
+from src.core.settings import AppSettings, get_settings
 from ...core.schemas import ParsedDocument, DocumentBlock
 
 logger = logging.getLogger(__name__)
 
-
 class DoclingDocumentParser:
     """基于Docling HTTP API的文档解析器"""
 
-    def __init__(self):
+    def __init__(self, settings: AppSettings | None = None):
         """初始化Docling API客户端"""
-        # 根据错误日志，可能需要修正端点路径
-        self.api_url = os.getenv("DOCLING_API_URL")
-        self.api_key = os.getenv("DOCLING_API_KEY")
+        self.settings = settings or get_settings()
+        self.api_url = self.settings.docling_api_url
+        self.api_key = self.settings.docling_api_key
 
         if not self.api_url:
             logger.warning("DOCLING_API_URL环境变量未设置")
@@ -122,14 +123,12 @@ class DoclingDocumentParser:
             logger.info(markdown_content[:1000] + "..." if len(markdown_content) > 1000 else markdown_content)
             logger.info("=" * 50)
 
-            # 保存Docling原始结果到项目目录
+            # 保存Docling原始结果到调试目录
             try:
-                # 使用项目的data目录
-                project_root = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))  # 回到项目根目录
-                output_dir = os.path.join(project_root, "data", "ocr")
-                os.makedirs(output_dir, exist_ok=True)
+                debug_dir: Path = self.settings.ocr_debug_dir
+                debug_dir.mkdir(parents=True, exist_ok=True)
 
-                docling_debug_file = os.path.join(output_dir, f"docling_raw_{os.path.basename(file_path)}.md")
+                docling_debug_file = debug_dir / f"docling_raw_{Path(file_path).name}.md"
                 with open(docling_debug_file, 'w', encoding='utf-8') as f:
                     f.write(markdown_content)
                 logger.info(f"Docling原始结果已保存: {docling_debug_file}")

@@ -8,8 +8,10 @@ import httpx
 import asyncio
 import logging
 import base64
+from pathlib import Path
 from typing import Dict, Any
 
+from src.core.settings import AppSettings, get_settings
 from ...core.schemas import ParsedDocument, DocumentBlock
 
 logger = logging.getLogger(__name__)
@@ -18,10 +20,11 @@ logger = logging.getLogger(__name__)
 class PaddleOCRDocumentParser:
     """基于PaddleOCR HTTP API的文档解析器"""
 
-    def __init__(self):
+    def __init__(self, settings: AppSettings | None = None):
         """初始化PaddleOCR API客户端"""
-        self.api_url = os.getenv("PADDLE_OCR_API_URL")
-        self.api_key = os.getenv("PADDLE_OCR_API_KEY")
+        self.settings = settings or get_settings()
+        self.api_url = self.settings.paddle_ocr_api_url
+        self.api_key = self.settings.paddle_ocr_api_key or self.settings.docling_api_key
 
         if not self.api_url:
             logger.warning("PADDLE_OCR_API_URL环境变量未设置")
@@ -62,6 +65,13 @@ class PaddleOCRDocumentParser:
                     file_content = f.read()
                     file_base64 = base64.b64encode(file_content).decode('utf-8')
 
+                suffix = Path(file_path).suffix.lower()
+                if suffix == '.pdf':
+                    mime_prefix = 'application/pdf'
+                else:
+                    mime_prefix = f"image/{suffix.lstrip('.')}" or 'application/octet-stream'
+                data_uri = f"data:{mime_prefix};base64,{file_base64}"
+
                 # 根据文件类型确定fileType参数
                 file_ext = file_path.lower()
                 if file_ext.endswith('.pdf'):
@@ -71,7 +81,7 @@ class PaddleOCRDocumentParser:
 
                 # API请求参数
                 request_data = {
-                    "file": file_base64,
+                    "file": data_uri,
                     "fileType": file_type,
                     "visualize": False
                 }
@@ -109,13 +119,12 @@ class PaddleOCRDocumentParser:
             logger.info("=" * 50)
             logger.info(f"Response keys: {list(response_json.keys())}")
 
-            # 保存PaddleOCR原始结果到项目目录
+            # 保存PaddleOCR原始结果到调试目录
             try:
-                project_root = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
-                output_dir = os.path.join(project_root, "data", "ocr")
-                os.makedirs(output_dir, exist_ok=True)
+                debug_dir: Path = self.settings.ocr_debug_dir
+                debug_dir.mkdir(parents=True, exist_ok=True)
 
-                paddle_debug_file = os.path.join(output_dir, f"paddle_ocr_raw_{os.path.basename(file_path)}.json")
+                paddle_debug_file = debug_dir / f"paddle_ocr_raw_{Path(file_path).name}.json"
                 import json
                 with open(paddle_debug_file, 'w', encoding='utf-8') as f:
                     json.dump(response_json, f, ensure_ascii=False, indent=2)

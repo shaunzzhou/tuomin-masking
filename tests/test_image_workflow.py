@@ -11,11 +11,19 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 # 添加项目路径到sys.path
-sys.path.insert(0, '/Users/nigelleong/Downloads/tuomin')
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PROJECT_ROOT))
 
 # 加载环境变量
-env_path = Path('/Users/nigelleong/Downloads/tuomin') / '.env'
+env_path = PROJECT_ROOT / '.env'
 load_dotenv(env_path)
+
+DATA_DIR = PROJECT_ROOT / "data"
+SAMPLES_DIR = DATA_DIR / "samples"
+DEV_OUTPUT_DIR = DATA_DIR / "dev_outputs"
+DEBUG_DIR = DATA_DIR / "debug"
+DEV_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+DEBUG_DIR.mkdir(parents=True, exist_ok=True)
 
 from src.doc_preprocess.parser_router import ProcessingRouter
 
@@ -27,8 +35,8 @@ async def test_image_processing():
     """测试图像处理工作流"""
     
     # 测试图像文件路径
-    image_path = "/Users/nigelleong/Downloads/tuomin/debug_page_1.png"
-    output_dir = "/Users/nigelleong/Downloads/tuomin/data/test_output"
+    image_path = str(SAMPLES_DIR / "debug_page_1.png")
+    output_dir = str(DEV_OUTPUT_DIR / "test_output")
     
     print("测试图像处理工作流")
     print(f"图像文件: {image_path}")

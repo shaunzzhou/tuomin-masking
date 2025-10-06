@@ -54,7 +54,7 @@ uploads/
 outputs/
 temp/
 logs/
-data/cache/
+data/
 *.pkl
 *.log
 document_masking.log
@@ -70,3 +70,5 @@ masking_map.pkl
 debug_*.png
 debug_*.pdf
 *.tmp
+
+/data/
