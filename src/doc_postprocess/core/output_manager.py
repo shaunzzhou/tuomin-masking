@@ -13,6 +13,7 @@ from ..docx.generator import DOCXGenerator
 from ..docx.native_writer import DocxNativeWriter
 from ..image.generator import ImageGenerator
 from ..pptx.generator import PPTXGenerator
+from ..pptx.native_writer import PptxNativeWriter
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +45,7 @@ class OutputManager:
             OutputFormat.PPTX: PPTXGenerator(self.output_base_dir),
         }
         self.docx_native_writer = DocxNativeWriter(self.output_base_dir)
+        self.pptx_native_writer = PptxNativeWriter(self.output_base_dir)
 
 
 
@@ -83,6 +85,20 @@ class OutputManager:
             ):
                 native_path = self.docx_native_writer.write(masking_result, file_id)
                 logger.info("使用DOCX原始文档作为输出")
+                return {
+                    "masked_document": native_path.name,
+                    "document_type": output_format.value,
+                    "output_path": str(native_path),
+                    "output_format": "native"
+                }
+
+            if (
+                output_format == OutputFormat.PPTX and
+                masking_result.document_info.get('processing_method') == 'pptx' and
+                masking_result.document_info.get('pptx_presentation') is not None
+            ):
+                native_path = self.pptx_native_writer.write(masking_result, file_id)
+                logger.info("使用PPTX原始文档作为输出")
                 return {
                     "masked_document": native_path.name,
                     "document_type": output_format.value,

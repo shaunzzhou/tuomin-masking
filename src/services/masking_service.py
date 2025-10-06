@@ -192,6 +192,8 @@ class MaskingService:
         # 如果是DOCX文件，则准备DOCX原始文档的更新
         if parsed_document.document_info.get("processing_method") == "docx":
             self._prepare_docx_native_update(parsed_document, mask_result)
+        elif parsed_document.document_info.get("processing_method") == "pptx":
+            self._prepare_pptx_native_update(parsed_document, mask_result)
 
         block_entities: Dict[str, list] = {}
         for entity_id, entity_info in mask_result.get("masking_info", {}).items():
@@ -285,6 +287,44 @@ class MaskingService:
             })
 
         parsed_document.document_info["docx_masked_content"] = docx_updates
+
+    def _prepare_pptx_native_update(
+        self,
+        parsed_document: ParsedDocument,
+        mask_result: Dict[str, Any],
+    ) -> None:
+        """Collect masked text for PPTX runs so the native writer can update the original pptx file."""
+
+        run_metadata = parsed_document.document_info.get("pptx_runs", {})
+        masked_content_list = mask_result.get("masked_content_list", [])
+
+        pptx_updates: list[Dict[str, Any]] = []
+
+        for index, masked_item in enumerate(masked_content_list):
+            if index >= len(parsed_document.document_blocks):
+                break
+
+            block = parsed_document.document_blocks[index]
+            run_index = (block.metadata or {}).get("run_index")
+            if run_index is None:
+                continue
+
+            if isinstance(run_metadata, dict):
+                run_info = run_metadata.get(run_index)
+            elif isinstance(run_metadata, list):
+                run_info = run_metadata[run_index] if run_index < len(run_metadata) else None
+            else:
+                run_info = None
+
+            if run_info is None:
+                continue
+
+            pptx_updates.append({
+                "run_index": run_index,
+                "content": masked_item.get("content", ""),
+            })
+
+        parsed_document.document_info["pptx_masked_content"] = pptx_updates
 
     async def _generate_api_response(
         self,

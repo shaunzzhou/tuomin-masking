@@ -18,6 +18,11 @@ try:
 except ImportError:  # pragma: no cover - optional dependency
     DocxStructureExtractor = None
 
+try:
+    from ..pptx.pptx_structure import PptxStructureExtractor
+except ImportError:  # pragma: no cover - optional dependency
+    PptxStructureExtractor = None
+
 logger = logging.getLogger(__name__)
 
 
@@ -38,6 +43,17 @@ class ProcessingRouter:
             except Exception as exc:  # pragma: no cover - defensive
                 logger.warning("DOCX解析器初始化失败: %s", exc)
                 self.docx_extractor = None
+
+        if PptxStructureExtractor is None:
+            logger.warning("未安装python-pptx，PPTX解析将不可用")
+            self.pptx_extractor = None
+        else:
+            try:
+                self.pptx_extractor = PptxStructureExtractor()
+            except Exception as exc:  # pragma: no cover - defensive
+                logger.warning("PPTX解析器初始化失败: %s", exc)
+                self.pptx_extractor = None
+
         self.confidence_threshold = self.settings.confidence_threshold
         self.preferred_processor = self.settings.preferred_pdf_processor
         self.force_magic_pdf = self.settings.force_magic_pdf
@@ -51,8 +67,10 @@ class ProcessingRouter:
             return await self._route_pdf_processing(file_path)
         if file_type == "image":
             return await self._process_image_file(file_path)
-        if file_type in {"docx", "pptx"}:
+        if file_type == "docx":
             return await self._process_docx_file(file_path)
+        if file_type == "pptx":
+            return await self._process_pptx_file(file_path)
         raise ValueError(f"不支持的文件格式: {file_type}")
 
     def _detect_file_type(self, file_path: Path) -> str:
@@ -243,7 +261,79 @@ class ProcessingRouter:
             warnings=[],
         )
 
+    async def _process_pptx_file(self, file_path: str) -> ParsedDocument:
+        """
+        处理PPTX文件 (PowerPoint)
 
+        Args:
+            file_path: PPTX文件路径
+
+        Returns:
+            ParsedDocument: 处理结果
+        """
+        if not self.pptx_extractor:
+            raise NotImplementedError("PPTX处理未启用，请安装python-pptx后重试")
+
+        logger.info("处理PPTX文件 - 使用PPTX结构提取器")
+
+        try:
+            extraction = self.pptx_extractor.extract(file_path)
+        except Exception as exc:
+            logger.error("PPTX解析失败: %s", exc)
+            raise
+
+        document_blocks: List[DocumentBlock] = []
+        run_metadata: Dict[int, Dict[str, Any]] = {}
+        for idx, run_slice in enumerate(extraction.runs):
+            text_content = run_slice.text or ""
+            if not text_content.strip():
+                continue
+
+            metadata = {
+                "container": run_slice.container,
+                **run_slice.metadata,
+                "run_index": idx,
+            }
+
+            run_metadata[idx] = {
+                "run": run_slice.run,
+                "container": run_slice.container,
+                "metadata": run_slice.metadata,
+            }
+
+            block_type = "notes" if run_slice.container == "notes" else "paragraph"
+            block = DocumentBlock(
+                block_id=f"pptx_run_{idx}",
+                block_type=block_type,
+                processing_type="text",
+                content=text_content,
+                level=0,
+                confidence=1.0,
+                metadata=metadata,
+            )
+            document_blocks.append(block)
+
+        document_info = {
+            "file_type": "pptx",
+            "processing_method": "pptx",
+            "original_filename": Path(file_path).name,
+            "pptx_presentation": extraction.presentation,
+            "pptx_runs": run_metadata,
+        }
+
+        processing_stats = {
+            "total_blocks": len(document_blocks),
+            "total_slides": len(extraction.presentation.slides),
+            "text_extraction_confidence": 1.0,
+        }
+
+        return ParsedDocument(
+            success=True,
+            document_blocks=document_blocks,
+            document_info=document_info,
+            processing_stats=processing_stats,
+            warnings=[],
+        )
 
     def _evaluate_parsing_quality(self, parsed_doc: ParsedDocument) -> float:
         if not parsed_doc.success:
