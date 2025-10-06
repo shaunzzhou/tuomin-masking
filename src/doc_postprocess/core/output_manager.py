@@ -10,6 +10,7 @@ from src.core.schemas import MaskingResult
 from .format_detector import FormatDetector, OutputFormat
 from ..pdf.generator import PDFGenerator
 from ..word.generator import WordGenerator
+from ..word.native_writer import DocxNativeWriter
 from ..image.generator import ImageGenerator
 from ..pptx.generator import PPTXGenerator
 
@@ -42,6 +43,7 @@ class OutputManager:
             OutputFormat.IMAGE: ImageGenerator(self.output_base_dir),
             OutputFormat.PPTX: PPTXGenerator(self.output_base_dir),
         }
+        self.docx_native_writer = DocxNativeWriter(self.output_base_dir)
 
 
 
@@ -73,21 +75,36 @@ class OutputManager:
                 has_image_content=self._has_image_content(masking_result)
             )
 
-            # 2. 选择对应的生成器
+            # 2. 针对DOCX原地脱敏的特殊处理
+            if (
+                output_format == OutputFormat.WORD and
+                masking_result.document_info.get('processing_method') == 'docx' and
+                masking_result.document_info.get('docx_document') is not None
+            ):
+                native_path = self.docx_native_writer.write(masking_result, file_id)
+                logger.info("使用DOCX原始文档作为输出")
+                return {
+                    "masked_document": native_path.name,
+                    "document_type": output_format.value,
+                    "output_path": str(native_path),
+                    "output_format": "native"
+                }
+
+            # 3. 选择对应的生成器
             generator = self.generators.get(output_format)
             if not generator:
                 logger.warning(f"不支持的输出格式:{output_format}, 使用PDF格式")
                 generator = self.generators[OutputFormat.PDF]
                 output_format = OutputFormat.PDF
 
-            # 3. 生成文档
+            # 4. 生成文档
             generator_result = generator.generate(
                 masking_result=masking_result,
                 file_id=file_id,
                 original_filename=original_filename
             )
 
-            # 4. 处理生成结果
+            # 5. 处理生成结果
             if output_format == OutputFormat.IMAGE:
                 # 图像生成器返回字典格式{image: Path, markdown: Path}
                 if isinstance(generator_result, dict):
