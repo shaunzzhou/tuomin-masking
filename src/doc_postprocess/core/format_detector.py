@@ -65,16 +65,16 @@ class FormatDetector:
         if original_filename:
             ext = Path(original_filename).suffix.lower().lstrip('.')
             if ext in self.format_rules:
-                logger.info(f"基于原始文件扩展名{ext}选择格式:{self.format_rules[ext].value}")
+                # logger.info(f"基于原始文件扩展名{ext}选择格式:{self.format_rules[ext].value}")
                 return self.format_rules[ext]
 
         # 3. 基于处理方法
         if processing_method == 'ocr' or has_image_content:
-            logger.info("检测到图像处理, 选择PDF格式以保持布局")
+            # logger.info("检测到图像处理, 选择PDF格式以保持布局")
             return OutputFormat.PDF
 
         # 4. 默认选择PDF（最通用）
-        logger.info("使用默认格式: PDF")
+        # logger.info("使用默认格式: PDF")
         return OutputFormat.PDF
 
     def get_output_extension(self, format_type: OutputFormat) -> str:

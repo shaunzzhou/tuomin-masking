@@ -53,6 +53,7 @@ class DocxNativeWriter:
             run_index = item.get("run_index")
             new_text = item.get("content", "")
             run_info = extraction_runs.get(run_index)
+            print("[DEBUG] Applying to DOCX:", run_index, repr(new_text), repr(run_info.get("run").text))
             if not run_info:
                 logger.warning("无法写回DOCX运行: %s", run_index)
                 continue

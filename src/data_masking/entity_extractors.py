@@ -1,0 +1,1145 @@
+"""Entity extraction utilities used by the masking pipeline.
+
+This module provides two main extractors:
+
+1. ``RegexEntityExtractor`` – a high-precision rule based matcher for
+   structured patterns (phone numbers, IDs, keywords + values, etc.).
+2. ``LLMEntityExtractor`` – an optional helper that asks a large language
+   model to identify sensitive spans from free-form text.
+
+``CombinedEntityExtractor`` stitches both extractors together and keeps the
+external API stable for the rest of the code-base.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+
+import httpx
+
+logger = logging.getLogger(__name__)
+
+PUNCTUATION_VARIANTS: Dict[str, Tuple[str, ...]] = {
+    ",": ("，",),
+    "，": (",",),
+    ".": ("．", "。"),
+    "．": (".",),
+    "。": (".",),
+    ":": ("：",),
+    "：": (":",),
+    "(": ("（",),
+    "（": ("(",),
+    ")": ("）",),
+    "）": (")",),
+}
+
+
+# ---------------------------------------------------------------------------
+# Regex based extraction
+# ---------------------------------------------------------------------------
+
+
+LABEL_OPTIONS = [
+    "person_name",
+    "organisation",
+    "account_id",
+    "phone_number",
+    "id_number",
+    "address",
+    "email",
+    "amount",
+    "position",
+    "relationship",
+    "other",
+]
+
+ADDRESS_TRIM_KEYWORDS: Tuple[str, ...] = (
+    "财务交易记录",
+    "交易单号",
+    "银行卡号",
+    "转账金额",
+    "员工编号",
+    "姓名",
+    "联系电话",
+    "电子邮箱",
+    "家庭住址",
+    "薪资",
+    "紧急联系人",
+    "患者ID",
+    "诊断结果",
+    "主治医生",
+    "过敏史",
+    "合同编号",
+    "甲方",
+    "乙方",
+    "核心条款",
+    "内部员工档案",
+    "说明",
+    "备注",
+)
+
+
+@dataclass(frozen=True)
+class RegexPattern:
+    """Configuration for a regex rule.
+
+    Attributes:
+        label:      Logical label for the matched entity.
+        expression: Regular expression string.
+        group:      The regex group index to extract as the entity text.
+        confidence: Default confidence score for matches from this pattern.
+        description:Optional human readable description for logging/debugging.
+        flags:      Regex flags (e.g. re.IGNORECASE).
+    """
+
+    label: str
+    expression: str
+    group: int = 0
+    confidence: float = 0.95
+    description: str = ""
+    flags: int = 0
+
+    def compile(self) -> Tuple[str, re.Pattern[str]]:
+        """Return a compiled regex."""
+        return self.label, re.compile(self.expression, self.flags)
+
+
+def _default_regex_patterns() -> List[RegexPattern]:
+    """Return the default set of regex patterns for structured data."""
+
+    return [
+        # Contact details ----------------------------------------------------
+        RegexPattern(
+            label="phone_number",
+            expression=r"(?<!\d)(?:\+?86[- ]?)?1[3-9]\d{9}(?!\d)",
+            description="Chinese mainland mobile numbers",
+        ),
+        RegexPattern(
+            label="landline_number",
+            expression=r"(?<!\d)0\d{2,3}-?\d{7,8}(?!\d)",
+            description="Chinese landline numbers",
+        ),
+        RegexPattern(
+            label="email",
+            expression=r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[A-Za-z]{2,}",
+            description="Email addresses",
+        ),
+        RegexPattern(
+            label="ipv4",
+            expression=r"\b(?:25[0-5]|2[0-4]\d|1\d{2}|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d{2}|[1-9]?\d)){3}\b",
+            description="IPv4 address",
+        ),
+        # Identifiers --------------------------------------------------------
+        RegexPattern(
+            label="national_id",
+            expression=(
+                r"\b\d{6}(?:19|20)\d{2}(?:0[1-9]|1[0-2])"
+                r"(?:0[1-9]|[12]\d|3[01])\d{3}[0-9Xx]\b"
+            ),
+            description="Chinese citizen identification number",
+        ),
+        RegexPattern(
+            label="passport",
+            expression=r"\b[EGSP]\d{7,8}\b",
+            description="Chinese passport format",
+        ),
+        RegexPattern(
+            label="bank_card",
+            expression=r"(?<!\d)\d{16,19}(?!\d)",
+            description="Generic bank card numbers",
+        ),
+        RegexPattern(
+            label="account_number",
+            expression=r"(?:账号|帐户|Account Number|Account No\.?)[：:]?\s*([A-Za-z0-9\-]{5,})",
+            group=1,
+            description="Account numbers with keyword prefixes",
+        ),
+        RegexPattern(
+            label="invoice_number",
+            expression=r"(?:发票号|Invoice No\.?|Invoice#)[：:]?\s*([A-Za-z0-9\-]{5,})",
+            group=1,
+            description="Invoice identifiers",
+        ),
+        RegexPattern(
+            label="business_license",
+            expression=r"(?:统一社会信用代码|Social Credit Code)[：:]?\s*([A-Za-z0-9]{8,18})",
+            group=1,
+            description="Chinese business licence number",
+        ),
+        # Money / date -------------------------------------------------------
+        RegexPattern(
+            label="amount",
+            expression=(
+                r"(?<!\w)(?:¥|￥|\$)\s*\d+"   # symbol + leading digits
+                r"(?:\s*[,，]\s*\d{3})*"       # grouped thousands allowing interspersed whitespace
+                r"(?:\s*[\.．]\s?\d{1,2})?"    # optional decimal part
+                r"(?:\s*(?:万|億|亿)?\s*(?:元|块|人民币|美元|RMB|USD|HKD|AUD|CAD|EUR|GBP|JPY))?"
+                r"(?=$|[^0-9A-Za-z_])"
+            ),
+            description="Currency amounts with symbol",
+        ),
+        RegexPattern(
+            label="date",
+            expression=(
+                r"\b(?:20\d{2}|19\d{2})[-/.年](?:0?[1-9]|1[0-2])"
+                r"(?:[-/.月](?:0?[1-9]|[12]\d|3[01]))?(?:日)?\b"
+            ),
+            description="Dates in common numeric formats",
+        ),
+        # Address & organisation --------------------------------------------
+        # RegexPattern(
+        #     label="address",
+        #     expression=r"(?:地址|住址|Address)[：:]?\s*([^\n，。,；;]+)",
+        #     group=1,
+        #     description="Address with keyword",
+        # ),
+
+        RegexPattern(
+            label="person_name",
+            expression=(
+                r"(?:姓名|名字|联系人|负责人|签字人|Contact Person|Employee Name)"
+                r"[：:]?\s*"                  # allow optional delimiter
+                r"("                           # capture name in either Chinese or Latin script
+                r"[\u4e00-\u9fa5]{2,4}(?=(?:\s*[（(]|[^\u4e00-\u9fa5]|$))"  # Chinese name followed by non-Chinese char/annotation/end
+                r"|"                           # or Latin-based name with optional spaces
+                r"[A-Za-z][A-Za-z\-']*(?:\s+[A-Za-z][A-Za-z\-']*)*(?=(?:\s*[（(]|[^A-Za-z\-']|$))"
+                r")"
+                r"(?:\s*[（(].*)?"            # allow trailing annotations without capturing
+            ),
+            group=1,
+            description="Person names with keyword",
+        ),
+    ]
+
+
+class RegexEntityExtractor:
+    """Rule-based entity extractor with curated regex patterns."""
+
+    def __init__(
+        self,
+        patterns: Optional[Iterable[RegexPattern]] = None,
+        include_default_patterns: bool = True,
+    ) -> None:
+        base_patterns: List[RegexPattern] = []
+        if include_default_patterns:
+            base_patterns.extend(_default_regex_patterns())
+        if patterns:
+            base_patterns.extend(patterns)
+
+        # Compile patterns upfront for speed.
+        self._compiled_patterns: List[Tuple[RegexPattern, re.Pattern[str]]] = []
+        for pattern in base_patterns:
+            try:
+                label, compiled = pattern.compile()
+                self._compiled_patterns.append((pattern, compiled))
+            except re.error as exc:  # pragma: no cover - defensive logging
+                logger.warning("Invalid regex pattern %s skipped: %s", pattern.label, exc)
+
+    def extract_entities(self, text: str) -> List[Dict[str, Any]]:
+        if not text:
+            return []
+
+        entities: List[Dict[str, Any]] = []
+        seen: set[Tuple[int, int, str]] = set()
+
+        for pattern_cfg, compiled in self._compiled_patterns:
+            try:
+                for match in compiled.finditer(text):
+                    try:
+                        entity_text = match.group(pattern_cfg.group)
+                        start = match.start(pattern_cfg.group)
+                        end = match.end(pattern_cfg.group)
+                    except IndexError:
+                        logger.debug(
+                            "Pattern %s produced no group %s", pattern_cfg.label, pattern_cfg.group
+                        )
+                        continue
+
+                    if not entity_text:
+                        continue
+
+                    entity_text = entity_text.strip()
+                    if not entity_text:
+                        continue
+
+                    if pattern_cfg.label == "address":
+                        for keyword in ADDRESS_TRIM_KEYWORDS:
+                            idx = entity_text.find(keyword)
+                            if idx > 0:
+                                entity_text = entity_text[:idx].rstrip()
+                                break
+                        entity_text = entity_text.rstrip("，。,；;")
+
+                    key = (start, end, entity_text)
+                    print(
+                        f"[RegexEntityExtractor] match label={pattern_cfg.label} text={entity_text!r} span=({start},{end})"
+                    )
+                    if key in seen:
+                        continue
+
+                    seen.add(key)
+                    entities.append(
+                        {
+                            "text": entity_text,
+                            "label": pattern_cfg.label,
+                            "start": start,
+                            "end": end,
+                            "confidence": pattern_cfg.confidence,
+                            "detected_by": f"regex:{pattern_cfg.label}",
+                            "pattern": pattern_cfg.expression,
+                        }
+                    )
+            except Exception as exc:  # pragma: no cover - defensive logging
+                logger.warning("Regex extractor failed for %s: %s", pattern_cfg.label, exc)
+
+        entities.sort(key=lambda item: item["start"])
+        logger.debug("Regex extractor found %d entities", len(entities))
+        return entities
+
+
+# ---------------------------------------------------------------------------
+# LLM extraction
+# ---------------------------------------------------------------------------
+
+
+LABEL_OPTIONS = [
+    "person_name",
+    "organisation",
+    "account_id",
+    "phone_number",
+    "id_number",
+    "address",
+    "email",
+    "amount",
+    "position",
+    "relationship",
+    "other",
+]
+
+DEFAULT_PROMPT_TEMPLATE = (
+    "你是一名数据脱敏助手。请阅读下面的文本，识别所有可能涉及个人、机构、账号、联系方式、证件号码、"
+    "地址或金额的敏感信息。\n"
+    "输出要求：\n"
+    "1. 仅返回纯 JSON 数组（不要包含 Markdown 代码块或额外文字）。\n"
+    "2. 数组中的每个对象必须包含字段 \"text\" 和 \"label\"：\n"
+    "   - \"text\" 只填写敏感字段的取值本身，不包含字段名称、前后缀或括号内容；\n"
+    "   - 若同一段落中有多条敏感值，请分别输出多条记录；\n"
+    "   - \"label\" 必须取自 {label_options}，无法确定时使用 \"other\"。\n"
+    "3. 如果没有敏感信息，请返回 []。\n"
+    "示例：文本 “客户姓名：张三，电话：13800000000” 应输出类似 [{{\"text\": \"张三\", \"label\": \"person_name\"}}, {{\"text\": \"13800000000\", \"label\": \"phone_number\"}}]。\n"
+    "段落编号: {segment_id}\n"
+    "文本内容:\n{text}\n"
+)
+
+
+class LLMEntityExtractor:
+    """Entity extractor backed by a configurable LLM endpoint.
+
+    The extractor is intentionally defensive: if the environment is not
+    configured it simply returns an empty result and logs a warning.
+    """
+
+    def __init__(
+        self,
+        *,
+        endpoint: Optional[str] = None,
+        api_key: Optional[str] = None,
+        model: Optional[str] = None,
+        provider: Optional[str] = None,
+        prompt_template: Optional[str] = None,
+        max_segment_chars: Optional[int] = None,
+        segment_overlap: Optional[int] = None,
+        timeout: Optional[float] = None,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> None:
+        env = os.getenv
+        self.provider = (provider or env("MASKING_LLM_PROVIDER", "http")).lower()
+        default_endpoint = "https://api.openai.com/v1/chat/completions"
+        self.endpoint = endpoint or env("MASKING_LLM_ENDPOINT") or (
+            default_endpoint if self.provider == "openai" else None
+        )
+        self.api_key = api_key or env("MASKING_LLM_API_KEY")
+        self.model = model or env("MASKING_LLM_MODEL")
+        self.prompt_template = prompt_template or env("MASKING_LLM_PROMPT", DEFAULT_PROMPT_TEMPLATE)
+        self.max_segment_chars = max_segment_chars or int(env("MASKING_LLM_MAX_SEGMENT", "1200"))
+        self.segment_overlap = segment_overlap or int(env("MASKING_LLM_SEGMENT_OVERLAP", "80"))
+        self.timeout = timeout or float(env("MASKING_LLM_TIMEOUT", "30"))
+        self.extra_headers = extra_headers or {}
+        self.max_workers = int(env("MASKING_LLM_MAX_WORKERS", "4"))
+        self.label_options = LABEL_OPTIONS
+
+        if self.max_segment_chars <= 0:
+            raise ValueError("max_segment_chars must be positive")
+        if self.segment_overlap < 0:
+            raise ValueError("segment_overlap cannot be negative")
+        if self.segment_overlap >= self.max_segment_chars:
+            logger.warning(
+                "Segment overlap (%s) >= max segment chars (%s); adjusting overlap.",
+                self.segment_overlap,
+                self.max_segment_chars,
+            )
+            self.segment_overlap = max(0, self.max_segment_chars // 4)
+
+        self._enabled = bool(self.model and self.endpoint)
+        if not self._enabled:
+            logger.info(
+                "LLM extractor disabled (provider=%s, model=%s, endpoint=%s)",
+                self.provider,
+                self.model,
+                self.endpoint,
+            )
+        self._client: Optional[httpx.Client] = httpx.Client(timeout=self.timeout) if self._enabled else None
+
+    # Public API -------------------------------------------------------------
+
+    def extract_entities(self, text: str) -> List[Dict[str, Any]]:
+        if not text or not text.strip():
+            return []
+        if not self._enabled:
+            logger.debug("LLM extractor skipped because it is disabled")
+            return []
+
+        entities: List[Dict[str, Any]] = []
+        used_spans: set[Tuple[int, int, str]] = set()
+        segments = self._split_text(text)
+
+        if not segments:
+            return []
+
+        with ThreadPoolExecutor(max_workers=max(1, self.max_workers)) as executor:
+            future_to_segment = {
+                executor.submit(self._extract_from_segment, idx, segment, offset): (segment, offset)
+                for idx, (segment, offset) in enumerate(segments, start=1)
+            }
+
+            for future in as_completed(future_to_segment):
+                segment, offset = future_to_segment[future]
+                try:
+                    segment_entities = future.result()
+                except Exception as exc:  # pragma: no cover - defensive log
+                    logger.warning("LLM extractor segment failed: %s", exc)
+                    continue
+
+                for entity in segment_entities:
+                    normalized = self._normalise_llm_entity(entity, segment, offset)
+                    if not normalized:
+                        continue
+                    key = (normalized["start"], normalized["end"], normalized["text"])
+                    if key in used_spans:
+                        continue
+                    used_spans.add(key)
+                    entities.append(normalized)
+
+        entities.sort(key=lambda item: item["start"])
+        logger.debug("LLM extractor found %d entities", len(entities))
+        return entities
+
+    def extract_entities_for_blocks(
+        self, blocks: Sequence[Tuple[str, str]]
+    ) -> Dict[str, List[Dict[str, Any]]]:
+        if not blocks or not self._enabled:
+            return {}
+
+        block_groups = self._split_blocks(blocks)
+        results: Dict[str, List[Dict[str, Any]]] = {}
+
+        with ThreadPoolExecutor(max_workers=max(1, self.max_workers)) as executor:
+            future_to_group = {
+                executor.submit(self._extract_from_block_group, idx, group): group
+                for idx, group in enumerate(block_groups, start=1)
+            }
+
+            for future in as_completed(future_to_group):
+                group = future_to_group[future]
+                try:
+                    group_entities = future.result()
+                except Exception as exc:  # pragma: no cover - defensive log
+                    logger.warning("LLM extractor block group failed: %s", exc)
+                    continue
+
+                for entity in group_entities:
+                    block_id = entity.get("block_id")
+                    if not block_id:
+                        continue
+                    results.setdefault(block_id, []).append(entity)
+
+        return results
+
+    def _extract_from_segment(
+        self,
+        segment_index: int,
+        segment: str,
+        offset: int,
+    ) -> List[Dict[str, Any]]:
+        segment = segment.strip()
+        if not segment:
+            return []
+
+        logger.debug(
+            "LLM extractor processing segment (provider=%s, model=%s, length=%d)",
+            self.provider,
+            self.model,
+            len(segment),
+        )
+
+        prompt = self.prompt_template.format(
+            text=segment,
+            segment_id=f"segment_{segment_index}",
+            label_options=", ".join(self.label_options),
+        )
+        llm_entities = self._call_llm(prompt)
+        if llm_entities:
+            logger.debug("LLM segment %s returned: %s", segment_index, llm_entities)
+        if not llm_entities:
+            logger.debug("LLM extractor returned no entities for segment")
+        return llm_entities
+
+    # Internal helpers ------------------------------------------------------
+
+    def _split_text(self, text: str) -> List[Tuple[str, int]]:
+        segments: List[Tuple[str, int]] = []
+        idx = 0
+        length = len(text)
+        max_len = self.max_segment_chars
+        overlap = self.segment_overlap
+
+        while idx < length:
+            end = min(idx + max_len, length)
+            segment = text[idx:end]
+            segments.append((segment, idx))
+            if end >= length:
+                break
+            idx = end - overlap
+            if idx < 0:
+                idx = 0
+            if idx >= end:
+                # safeguard to prevent infinite loop when overlap is zero
+                idx = end
+
+        return segments
+
+    def _split_blocks(
+        self, blocks: Sequence[Tuple[str, str]]
+    ) -> List[List[Tuple[str, str]]]:
+        groups: List[List[Tuple[str, str]]] = []
+        current: List[Tuple[str, str]] = []
+        current_len = 0
+
+        for block_id, text in blocks:
+            if not text:
+                continue
+            text_len = len(text)
+            if current and current_len + text_len > self.max_segment_chars:
+                groups.append(current)
+                current = []
+                current_len = 0
+            current.append((block_id, text))
+            current_len += text_len
+
+        if current:
+            groups.append(current)
+
+        return groups
+
+    def _extract_from_block_group(
+        self,
+        group_index: int,
+        group: List[Tuple[str, str]],
+    ) -> List[Dict[str, Any]]:
+        group_text, block_ranges = self._prepare_group_text(group)
+
+        prompt = DEFAULT_PROMPT_TEMPLATE.format(
+            label_options=", ".join(self.label_options),
+            segment_id=f"group_{group_index}",
+            text=group_text,
+        )
+        logger.debug("LLM prompt for group %s: %s", group_index, prompt)
+        logger.debug(
+            "LLM extractor processing block group %s with %d blocks",
+            group_index,
+            len(group),
+        )
+
+        raw_entities = self._call_llm(prompt)
+        if not raw_entities:
+            return []
+
+        group_used_spans: List[Tuple[int, int]] = []
+        group_results: List[Dict[str, Any]] = []
+
+        for entity in raw_entities:
+            text = str(entity.get("text", "")).strip()
+            if not text:
+                continue
+
+            label = str(entity.get("label", "") or "other").strip() or "other"
+            confidence = float(entity.get("confidence", 0.7))
+
+            start_hint = entity.get("start")
+            if isinstance(start_hint, (int, float)):
+                start_hint = int(start_hint)
+            else:
+                start_hint = None
+
+            span = self._determine_span(
+                group_text,
+                text,
+                start_hint,
+                group_used_spans,
+            )
+
+            if span is None:
+                logger.debug(
+                    "Unable to locate LLM entity '%s' within group %s", text, group_index
+                )
+                continue
+            # logger.debug(
+            #     "LLM entity '%s' mapped to span %s in group %s", text, span, group_index
+            # )
+
+            start, end = span
+            block_range = self._locate_block_range(block_ranges, start, end)
+            if not block_range:
+                logger.debug(
+                    "Unable to map entity '%s' to block (group %s)", text, group_index
+                )
+                continue
+
+            start_in_block = start - block_range["start"]
+            if start_in_block < 0:
+                logger.debug(
+                    "Span %s-%s starts before block %s", start, end, block_range["block_id"]
+                )
+                continue
+            group_results.append(
+                {
+                    "block_id": block_range["block_id"],
+                    "text": text,
+                    "label": label,
+                    "start": start,
+                    "end": end,
+                    "confidence": confidence,
+                    "detected_by": f"llm:{self.provider}",
+                }
+            )
+
+        return group_results
+
+    def _prepare_group_text(
+        self, group: List[Tuple[str, str]]
+    ) -> Tuple[str, List[Dict[str, Any]]]:
+        parts: List[str] = []
+        block_ranges: List[Dict[str, Any]] = []
+        cursor = 0
+
+        for block_id, block_text in group:
+            text = block_text or ""
+            parts.append(text)
+            block_ranges.append(
+                {
+                    "block_id": block_id,
+                    "start": cursor,
+                    "end": cursor + len(text),
+                    "text": text,
+                }
+            )
+            cursor += len(text)
+
+        return "".join(parts), block_ranges
+
+    def _determine_span(
+        self,
+        group_text: str,
+        text: str,
+        start_hint: Optional[int],
+        used_spans: List[Tuple[int, int]],
+    ) -> Optional[Tuple[int, int]]:
+        length = len(text)
+        if start_hint is not None and 0 <= start_hint < len(group_text):
+            end_hint = start_hint + length
+            if group_text[start_hint:end_hint] == text and not self._span_overlaps(
+                start_hint, end_hint, used_spans
+            ):
+                span = (start_hint, end_hint)
+                used_spans.append(span)
+                return span
+
+        start = self._find_non_overlapping_span(group_text, text, used_spans)
+        if start is not None:
+            span = (start, start + length)
+            used_spans.append(span)
+            return span
+
+        optional_span = self._find_with_optional_whitespace(group_text, text, used_spans)
+        if optional_span is not None:
+            used_spans.append(optional_span)
+            return optional_span
+
+        return None
+
+    def _find_non_overlapping_span(
+        self,
+        group_text: str,
+        text: str,
+        used_spans: List[Tuple[int, int]],
+    ) -> Optional[int]:
+        if not text:
+            return None
+
+        search_start = 0
+        length = len(text)
+        while True:
+            start = group_text.find(text, search_start)
+            if start == -1:
+                return None
+            end = start + length
+            if not self._span_overlaps(start, end, used_spans):
+                return start
+            search_start = start + 1
+
+    def _find_with_optional_whitespace(
+        self,
+        group_text: str,
+        text: str,
+        used_spans: List[Tuple[int, int]],
+    ) -> Optional[Tuple[int, int]]:
+        cleaned = text.strip()
+        if not cleaned:
+            return None
+
+        pattern = ''.join(re.escape(ch) + r'\s*' for ch in cleaned)
+        try:
+            regex = re.compile(pattern)
+        except re.error:
+            return None
+
+        for match in regex.finditer(group_text):
+            start, end = match.start(), match.end()
+            while end > start and group_text[end - 1].isspace():
+                end -= 1
+            if not self._span_overlaps(start, end, used_spans):
+                return start, end
+        return None
+
+    def _span_overlaps(
+        self,
+        start: int,
+        end: int,
+        used_spans: List[Tuple[int, int]],
+    ) -> bool:
+        return any(not (end <= s or start >= e) for s, e in used_spans)
+
+    def _locate_block_range(
+        self,
+        block_ranges: List[Dict[str, Any]],
+        start: int,
+        end: int,
+    ) -> Optional[Dict[str, Any]]:
+        for block_range in block_ranges:
+            if block_range["start"] <= start < block_range["end"]:
+                return block_range
+        return None
+
+    def _call_llm(self, prompt: str) -> List[Dict[str, Any]]:
+        try:
+            return self._call_http_endpoint(prompt)
+        except Exception as exc:  # pragma: no cover - defensive
+            logger.warning("LLM call failed: %s", exc)
+            return []
+
+    def _call_http_endpoint(self, prompt: str) -> List[Dict[str, Any]]:
+        if not self.endpoint:
+            logger.debug("HTTP LLM endpoint not configured")
+            return []
+        headers = {"Content-Type": "application/json"}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+        headers.update(self.extra_headers)
+
+        payload: Dict[str, Any] = {
+            "model": self.model,
+            "messages": [{"role": "user", "content": prompt}],
+            "temperature": 0,
+            "reasoning": {"effort": "low"},
+        }
+
+        client = self._client or httpx.Client(timeout=self.timeout)
+        close_after = client is not self._client
+
+        try:
+            response = client.post(self.endpoint, headers=headers, json=payload)
+            response.raise_for_status()
+            data = response.json()
+        finally:
+            if close_after:
+                client.close()
+
+        logger.debug(
+            "LLM raw response (provider=%s, model=%s): %s",
+            self.provider,
+            self.model,
+            data,
+        )
+
+        return self._parse_response_payload(data)
+
+    # Response parsing ------------------------------------------------------
+
+    def _parse_response_payload(self, data: Any) -> List[Dict[str, Any]]:
+        """Handle multiple possible response structures."""
+
+        if isinstance(data, dict):
+            if "entities" in data and isinstance(data["entities"], list):
+                return [self._ensure_entity_dict(item) for item in data["entities"]]
+
+            if "choices" in data:
+                choice = data["choices"][0]
+                content = (
+                    choice.get("message", {}).get("content")
+                    or choice.get("text")
+                    or ""
+                )
+                return self._parse_response_content(content)
+
+        if isinstance(data, list):
+            return [self._ensure_entity_dict(item) for item in data]
+
+        logger.debug("Unexpected LLM response payload: %s", data)
+        return []
+
+    def _parse_response_content(self, content: str) -> List[Dict[str, Any]]:
+        if not content:
+            return []
+
+        cleaned = self._strip_code_fences(content)
+        try:
+            parsed = json.loads(cleaned)
+        except json.JSONDecodeError:
+            logger.debug("LLM content is not valid JSON: %s", content)
+            return []
+
+        return self._parse_response_payload(parsed)
+
+    def _strip_code_fences(self, content: str) -> str:
+        cleaned = content.strip()
+        if cleaned.startswith("```"):
+            first_newline = cleaned.find("\n")
+            if first_newline != -1:
+                cleaned = cleaned[first_newline + 1 :]
+            if cleaned.endswith("```"):
+                cleaned = cleaned[:-3]
+        return cleaned.strip()
+
+    def _ensure_entity_dict(self, item: Any) -> Dict[str, Any]:
+        if isinstance(item, dict):
+            return item
+        return {"text": str(item)}
+
+    def _normalise_llm_entity(
+        self,
+        entity: Dict[str, Any],
+        segment: str,
+        offset: int,
+    ) -> Optional[Dict[str, Any]]:
+        text = str(entity.get("text", "")).strip()
+        if not text:
+            return None
+
+        label = str(entity.get("label", entity.get("type", "")) or "llm_entity")
+        start = entity.get("start")
+        end = entity.get("end")
+
+        if isinstance(start, int) and isinstance(end, int) and 0 <= start < end <= len(segment):
+            absolute_start = offset + start
+            absolute_end = offset + end
+        else:
+            located = self._locate_text_in_segment(segment, text)
+            # logger.debug("Locating LLM entity '%s' in segment: %s", text, located)
+            if not located:
+                logger.debug("Could not align LLM entity '%s' within segment", text)
+                return None
+            relative_start, matched_text = located
+            absolute_start = offset + relative_start
+            absolute_end = absolute_start + len(matched_text)
+            text = matched_text
+
+        return {
+            "text": text,
+            "label": label,
+            "start": absolute_start,
+            "end": absolute_end,
+            "confidence": float(entity.get("confidence", 0.7)),
+            "detected_by": f"llm:{self.provider}",
+        }
+
+    def _locate_text_in_segment(self, segment: str, text: str) -> Optional[Tuple[int, str]]:
+        relative_start = segment.find(text)
+        if relative_start != -1:
+            return relative_start, text
+
+        for variant in self._generate_text_variants(text):
+            if not variant:
+                continue
+            relative_start = segment.find(variant)
+            if relative_start != -1:
+                logger.debug(
+                    "Aligned LLM entity variant '%s' for original '%s'", variant, text
+                )
+                return relative_start, variant
+
+        return None
+
+    def _generate_text_variants(self, text: str) -> List[str]:
+        variants: set[str] = {text}
+        for index, char in enumerate(text):
+            replacements = PUNCTUATION_VARIANTS.get(char)
+            if not replacements:
+                continue
+            current_variants = list(variants)
+            for variant in current_variants:
+                for repl in replacements:
+                    new_variant = variant[:index] + repl + variant[index + 1 :]
+                    variants.add(new_variant)
+
+        variants.discard(text)
+        return list(variants)
+
+
+# ---------------------------------------------------------------------------
+# Combined extractor
+# ---------------------------------------------------------------------------
+
+
+class CombinedEntityExtractor:
+    """Aggregate extractor combining regex and optional LLM results."""
+
+    def __init__(
+        self,
+        regex_extractor: Optional[RegexEntityExtractor] = None,
+        llm_extractor: Optional[LLMEntityExtractor] = None,
+    ) -> None:
+        self.regex_extractor = regex_extractor or RegexEntityExtractor()
+        self.llm_extractor = llm_extractor or LLMEntityExtractor()
+
+    def extract_entities(self, text: str) -> List[Dict[str, Any]]:
+        regex_entities = self.regex_extractor.extract_entities(text)
+        llm_entities = self.llm_extractor.extract_entities(text)
+
+        merged = self._merge_entities(regex_entities, llm_entities)
+        return merged
+
+    def extract_entities_for_blocks(
+        self,
+        blocks: Sequence[Tuple[str, str]],
+    ) -> Dict[str, List[Dict[str, Any]]]:
+        if not blocks:
+            return {}
+
+        block_map = {block_id: text for block_id, text in blocks}
+        results: Dict[str, List[Dict[str, Any]]] = {
+            block_id: [] for block_id, _ in blocks
+        }
+
+        # Regex extraction per block (轻量且定位准确)
+        for block_id, text in blocks:
+            regex_entities = self.regex_extractor.extract_entities(text)
+            results[block_id].extend(regex_entities)
+
+        # LLM extraction batched
+        llm_entities_map = self.llm_extractor.extract_entities_for_blocks(blocks)
+
+        for block_id, entities in llm_entities_map.items():
+            block_text = block_map.get(block_id, "")
+            if not block_text:
+                continue
+
+            used_ranges = {
+                (entity["start"], entity["end"])
+                for entity in results.get(block_id, [])
+                if isinstance(entity.get("start"), int) and isinstance(entity.get("end"), int)
+            }
+
+            for entity in entities:
+                text = str(entity.get("text", "")).strip()
+                if not text:
+                    continue
+                label = str(entity.get("label", "llm_entity") or "llm_entity")
+                confidence = float(entity.get("confidence", 0.7))
+
+                start = entity.get("start")
+                end = entity.get("end")
+
+                if isinstance(start, int) and isinstance(end, int):
+                    used_ranges.add((start, end))
+                    results[block_id].append(
+                        {
+                            "text": block_text[start:end],
+                            "label": label,
+                            "start": start,
+                            "end": end,
+                            "confidence": confidence,
+                            "detected_by": f"llm:{self.llm_extractor.provider}",
+                        }
+                    )
+                    continue
+
+                alignment = self._align_entity_in_block(block_text, text, used_ranges)
+                if not alignment:
+                    logger.debug("Unable to align LLM entity '%s' in block %s", text, block_id)
+                    continue
+                start, end = alignment
+                used_ranges.add((start, end))
+                results[block_id].append(
+                    {
+                        "text": block_text[start:end],
+                        "label": label,
+                        "start": start,
+                        "end": end,
+                        "confidence": confidence,
+                        "detected_by": f"llm:{self.llm_extractor.provider}",
+                    }
+                )
+
+        for block_id, entities in results.items():
+            if not entities:
+                continue
+            unique_entities: List[Dict[str, Any]] = []
+            seen_keys: set[Tuple[int, int, str, str]] = set()
+            for entity in sorted(entities, key=lambda e: e['start']):
+                key = (
+                    int(entity['start']),
+                    int(entity['end']),
+                    entity['text'],
+                    entity['label'],
+                )
+                if key in seen_keys:
+                    continue
+                seen_keys.add(key)
+                unique_entities.append(entity)
+            results[block_id] = unique_entities
+
+        return results
+
+    def _merge_entities(
+        self,
+        regex_entities: Sequence[Dict[str, Any]],
+        llm_entities: Sequence[Dict[str, Any]],
+    ) -> List[Dict[str, Any]]:
+        combined: List[Dict[str, Any]] = []
+        seen: set[Tuple[int, int, str]] = set()
+
+        for entity in list(regex_entities) + list(llm_entities):
+            key = (entity.get("start", -1), entity.get("end", -1), entity.get("text", ""))
+            if key in seen:
+                continue
+            seen.add(key)
+            combined.append(entity)
+
+        combined.sort(key=lambda item: item.get("start", 0))
+        logger.debug(
+            "Combined extractor returning %d entities (regex=%d, llm=%d)",
+            len(combined),
+            len(regex_entities),
+            len(llm_entities),
+        )
+        return combined
+
+    def _align_entity_in_block(
+        self,
+        block_text: str,
+        entity_text: str,
+        used_ranges: set[Tuple[int, int]],
+    ) -> Optional[Tuple[int, int]]:
+        if not entity_text:
+            return None
+
+        candidates: List[str] = []
+        refined = self._refine_entity_text(entity_text)
+        if refined and refined != entity_text:
+            candidates.append(refined)
+        candidates.append(entity_text)
+
+        for candidate in candidates:
+            search_start = 0
+            while True:
+                start = block_text.find(candidate, search_start)
+                if start == -1:
+                    break
+                end = start + len(candidate)
+                overlap = any(not (end <= r_start or start >= r_end) for r_start, r_end in used_ranges)
+                if not overlap:
+                    return start, end
+                search_start = start + 1
+
+        # 尝试忽略空白符进行匹配，例如银行卡号存在空格的情况
+        for candidate in candidates:
+            match = self._match_with_optional_whitespace(block_text, candidate)
+            if match:
+                start, end = match
+                overlap = any(not (end <= r_start or start >= r_end) for r_start, r_end in used_ranges)
+                if not overlap:
+                    return start, end
+
+        return None
+
+    def _refine_entity_text(self, text: str) -> str:
+        cleaned = text.strip()
+        if not cleaned:
+            return cleaned
+
+        separators = ["：", ":", "=" ]
+        for sep in separators:
+            if sep in cleaned:
+                parts = [part.strip() for part in cleaned.split(sep) if part.strip()]
+                if len(parts) >= 2:
+                    cleaned = parts[-1]
+
+        if cleaned.startswith("（") and "）" in cleaned:
+            cleaned = cleaned[1 : cleaned.index("）")]
+        if cleaned.startswith("(") and ")" in cleaned:
+            cleaned = cleaned[1 : cleaned.index(")")]
+
+        return cleaned.strip()
+
+    def _match_with_optional_whitespace(self, block_text: str, candidate: str) -> Optional[Tuple[int, int]]:
+        candidate = candidate.strip()
+        if not candidate:
+            return None
+
+        pattern = ''.join(re.escape(ch) + r'\s*' for ch in candidate)
+        match = re.search(pattern, block_text)
+        if not match:
+            return None
+
+        start = match.start()
+        end = match.end()
+        while end > start and block_text[end - 1].isspace():
+            end -= 1
+        return start, end
+
+    def close(self) -> None:
+        if self._client:
+            try:
+                self._client.close()
+            finally:
+                self._client = None
+
+    def __del__(self) -> None:  # pragma: no cover - defensive cleanup
+        try:
+            self.close()
+        except Exception:
+            pass
+
+
+__all__ = [
+    "RegexPattern",
+    "RegexEntityExtractor",
+    "LLMEntityExtractor",
+    "CombinedEntityExtractor",
+]

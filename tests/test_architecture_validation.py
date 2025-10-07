@@ -19,7 +19,7 @@ def test_architecture_correctness():
         "maskers/document_masker.py",  # 核心：文档脱敏协调器
         "maskers/data_masker.py",  # 核心：脱敏逻辑
         "maskers/change_tracker.py",  # 核心：变更跟踪
-        "NER_model.py"  # NER模型接口
+        "entity_extractors.py"  # 实体抽取器模块
     ]
 
     for file_path in expected_files:
@@ -147,7 +147,7 @@ if __name__ == "__main__":
         print("\n🏗️现在的data_masking架构:")
         print("data_masking/")
         print("├──__init__.py")
-        print("├──NER_model.py  # NER模型接口")
+        print("├──entity_extractors.py  # 实体抽取器模块")
         print("└──maskers/")
         print("├──__init__.py")
         print("├──data_masker.py  # 核心脱敏逻辑")

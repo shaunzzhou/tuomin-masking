@@ -274,17 +274,38 @@ class MaskingService:
 
         docx_updates: list[Dict[str, Any]] = []
 
-        for index, masked_item in enumerate(masked_content_list):
-            if index >= len(parsed_document.document_blocks):
-                break
-            block = parsed_document.document_blocks[index]
+        # 建立 block_id -> masked_item 的映射，避免索引错位
+        masked_by_block: Dict[str, Dict[str, Any]] = {
+            item.get("block_id", ""): item
+            for item in masked_content_list
+            if item.get("block_id")
+        }
+
+        for block in parsed_document.document_blocks:
             run_index = (block.metadata or {}).get("run_index")
-            if run_index is None or run_index >= len(run_metadata):
+            if run_index is None:
                 continue
-            docx_updates.append({
-                "run_index": run_index,
-                "content": masked_item.get("content", "")
-            })
+
+            masked_item = masked_by_block.get(block.block_id)
+            if not masked_item:
+                continue
+
+            if isinstance(run_metadata, dict):
+                run_info = run_metadata.get(run_index)
+            elif isinstance(run_metadata, list):
+                run_info = run_metadata[run_index] if run_index < len(run_metadata) else None
+            else:
+                run_info = None
+
+            if not run_info:
+                continue
+
+            docx_updates.append(
+                {
+                    "run_index": run_index,
+                    "content": masked_item.get("content", ""),
+                }
+            )
 
         parsed_document.document_info["docx_masked_content"] = docx_updates
 

@@ -4,7 +4,9 @@
 """
 
 import logging
-from typing import Dict, List, Any
+from collections import defaultdict
+from typing import Any, Dict, List, Optional, Tuple
+
 from src.data_masking.maskers.data_masker import DataMasker
 
 logger = logging.getLogger(__name__)
@@ -48,39 +50,66 @@ class DocumentMasker:
                 'masking_info': {}
             }
 
-        masked_content_list = []
-        all_masking_info = {}
+        masked_content_list: List[Dict[str, Any]] = []
+        all_masking_info: Dict[str, Dict[str, Any]] = {}
+
+        # 预处理块信息，确保每个块有稳定的 block_id
+        prepared_content = []
+        for index, item in enumerate(content_list, start=1):
+            block = item.copy()
+            block.setdefault('block_id', block.get('block_id', f'block_{index}'))
+            prepared_content.append(block)
+        groups = self._group_content_blocks(prepared_content)
+
+        text_groups_for_extraction: List[Tuple[str, str]] = [
+            (group['group_id'], group['content'])
+            for group in groups
+            if group['type'] == 'text'
+            and group['content'].strip()
+        ]
+
+        batched_entities: Dict[str, List[Dict[str, Any]]] = {}
+        if text_groups_for_extraction:
+            batched_entities = self.data_masker.entity_extractor.extract_entities_for_blocks(
+                text_groups_for_extraction
+            )
+
+        masking_map_updated = False
 
         try:
-            for item in content_list:
-                content = item.get('content', '')
-                processing_type = item.get('processing_type', 'text')  # 默认文本类处理
-                block_id = item.get('block_id', f'block_{len(masked_content_list) + 1}')
-
-                if not content or not content.strip():
-                    # 空内容直接保留
-                    masked_content_list.append(item)
-                    continue
-
-                # 根据processing_type选择处理策略
-                if processing_type == "text":
-                    # 文本类处理：AI识别 → 文本替换
-                    masked_item, masking_info = self._process_text_block(item, block_id)
-                    masked_content_list.append(masked_item)
-                    all_masking_info.update(masking_info)
-
-                elif processing_type == "image":
-                    # 图像类处理：AI识别 → 坐标遮挡
-                    masked_item, masking_info = self._process_image_block(item, block_id)
-                    masked_content_list.append(masked_item)
-                    all_masking_info.update(masking_info)
-
+            for group in groups:
+                if group['type'] == 'text':
+                    group_entities = batched_entities.get(group['group_id'], [])
+                    masked_items, group_masking_info, map_updated = self._process_text_block_group(
+                        group,
+                        group_entities,
+                    )
+                    masking_map_updated = masking_map_updated or map_updated
+                    masked_content_list.extend(masked_items)
+                    all_masking_info.update(group_masking_info)
                 else:
-                    # 未知处理类型，记录警告但不中断处理
-                    logger.warning(f"未知的processing_type: {processing_type}，默认使用文本处理")
-                    masked_item, masking_info = self._process_text_block(item, block_id)
+                    block = group['blocks'][0]
+                    content = block.get('content', '')
+                    if not content or not content.strip():
+                        masked_content_list.append(block)
+                        continue
+
+                    processing_type = block.get('processing_type', 'text')
+                    block_id = block['block_id']
+
+                    if processing_type == "image":
+                        masked_item, masking_info = self._process_image_block(block, block_id)
+                    else:
+                        logger.warning(
+                            f"未知的processing_type: {processing_type}，默认使用文本处理"
+                        )
+                        masked_item, masking_info = self._process_text_block(block, block_id)
+
                     masked_content_list.append(masked_item)
                     all_masking_info.update(masking_info)
+
+            if masking_map_updated:
+                self.data_masker._save_masking_map()
 
             logger.info(f"文档脱敏完成，处理了 {len(all_masking_info)} 个实体")
 
@@ -102,8 +131,177 @@ class DocumentMasker:
             }
 
 
+    def _group_content_blocks(self, prepared_content: List[Dict[str, Any]]):
+        groups: List[Dict[str, Any]] = []
+        current_blocks: List[Dict[str, Any]] = []
+        current_type: Optional[str] = None
 
-    def _process_text_block(self, item: Dict[str, Any], block_id: str) -> tuple:
+        for block in prepared_content:
+            block_type = 'text' if block.get('processing_type', 'text') == 'text' else 'other'
+
+            if current_type is None:
+                current_type = block_type
+
+            if block_type != current_type:
+                groups.append(self._build_group(current_blocks, current_type))
+                current_blocks = []
+                current_type = block_type
+
+            current_blocks.append(block)
+
+        if current_blocks:
+            groups.append(self._build_group(current_blocks, current_type))
+
+        return groups
+
+    def _build_group(self, blocks: List[Dict[str, Any]], group_type: Optional[str]) -> Dict[str, Any]:
+        group_type = group_type or 'other'
+        first_block_id = blocks[0]['block_id'] if blocks else 'block_0'
+        group_id = f"group_{first_block_id}"
+
+        if group_type == 'text':
+            content = ''.join(block.get('content', '') for block in blocks)
+        else:
+            content = ''
+
+        return {
+            'group_id': group_id,
+            'type': group_type,
+            'blocks': blocks,
+            'content': content,
+        }
+
+    def _process_text_block_group(
+        self,
+        group: Dict[str, Any],
+        entities: Optional[List[Dict[str, Any]]],
+    ) -> Tuple[List[Dict[str, Any]], Dict[str, Dict[str, Any]], bool]:
+        blocks = group.get('blocks', [])
+        if not blocks:
+            return [], {}, False
+
+        segments: List[Dict[str, Any]] = []
+        offset = 0
+        for block in blocks:
+            content = block.get('content', '') or ''
+            block_copy = block.copy()
+            segment = {
+                'block': block_copy,
+                'start': offset,
+                'end': offset + len(content),
+                'original_content': content,
+                'masked_content': content,
+                'has_sensitive': False,
+            }
+            segments.append(segment)
+            offset += len(content)
+
+        if not segments:
+            return [], {}, False
+
+        entities = entities or []
+
+        masking_info: Dict[str, Dict[str, Any]] = {}
+        entity_counters: defaultdict[str, int] = defaultdict(int)
+        mask_map_updated = False
+
+        # 从后向前处理，避免索引受替换影响
+        for entity in sorted(entities, key=lambda item: int(item.get('start', -1)), reverse=True):
+            text = str(entity.get('text', '') or '')
+            if not text:
+                continue
+
+            start = entity.get('start')
+            end = entity.get('end')
+            if not isinstance(start, int) or not isinstance(end, int) or start < 0 or end <= start:
+                continue
+
+            label = str(entity.get('label', 'other') or 'other')
+            confidence = float(entity.get('confidence', 1.0))
+            detected_by = entity.get('detected_by', 'unknown')
+
+            token = self.data_masker._find_existing_masking_token(text)
+            if not token:
+                token = self.data_masker._generate_masking_token(label, text)
+                self.data_masker.masking_map[text] = token
+                mask_map_updated = True
+
+            first_segment = None
+            first_local_start = 0
+            first_overlap_len = 0
+
+            for segment in segments:
+                seg_start = segment['start']
+                seg_end = segment['end']
+                if seg_end <= start or seg_start >= end:
+                    continue
+
+                content = segment['masked_content']
+                local_start = max(start, seg_start) - seg_start
+                local_end = min(end, seg_end) - seg_start
+
+                if first_segment is None:
+                    prefix = content[:local_start]
+                    suffix = content[local_end:]
+                    segment['masked_content'] = prefix + token + suffix
+                    segment['has_sensitive'] = True
+                    first_segment = segment
+                    first_local_start = local_start
+                    first_overlap_len = local_end - local_start
+                else:
+                    prefix = content[:local_start]
+                    suffix = content[local_end:]
+                    segment['masked_content'] = prefix + suffix
+                    segment['has_sensitive'] = True
+
+            if first_segment is None:
+                continue
+
+            block_id = first_segment['block']['block_id']
+            entity_counters[block_id] += 1
+            entity_id = f"entity_{block_id}_{entity_counters[block_id]}"
+
+            masking_info[entity_id] = {
+                'entity_id': entity_id,
+                'entity_type': label,
+                'original_text': text,
+                'masked_text': token,
+                'masking_token': token,
+                'position': (first_local_start, first_local_start + first_overlap_len),
+                'confidence': confidence,
+                'detected_by': detected_by,
+                'block_id': block_id,
+                'processing_type': 'text',
+            }
+
+        masked_items: List[Dict[str, Any]] = []
+        for segment in segments:
+            block = segment['block']
+            block['original_content'] = segment['original_content']
+            block['content'] = segment['masked_content']
+            block['has_sensitive_data'] = segment['has_sensitive']
+            block['mask_regions'] = []
+            masked_items.append(block)
+
+        if self.data_masker.change_tracker and masking_info:
+            original_combined = ''.join(segment['original_content'] for segment in segments)
+            masked_combined = ''.join(segment['masked_content'] for segment in segments)
+            self.data_masker.change_tracker.record_masking_changes(
+                document_name=group.get('group_id', 'text_group'),
+                original_content=original_combined,
+                masked_content=masked_combined,
+                masking_info=list(masking_info.values()),
+            )
+
+        return masked_items, masking_info, mask_map_updated
+
+
+    def _process_text_block(
+        self,
+        item: Dict[str, Any],
+        block_id: str,
+        precomputed_entities: Optional[List[Dict[str, Any]]] = None,
+    ) -> tuple:
         """
         处理文本类型的块：AI识别 → 文本替换
 
@@ -118,7 +316,13 @@ class DocumentMasker:
 
         try:
             # 使用核心脱敏器处理文本 - 返回 (masked_text, masking_info_list)
-            masked_text, masking_info_list = self.data_masker.mask_text(content)
+            if precomputed_entities is not None:
+                masked_text, masking_info_list = self.data_masker.mask_text_with_entities(
+                    content,
+                    precomputed_entities,
+                )
+            else:
+                masked_text, masking_info_list = self.data_masker.mask_text(content)
 
             # 创建脱敏后的内容项
             masked_item = item.copy()
@@ -138,6 +342,7 @@ class DocumentMasker:
                     'masked_text': entity.get('masking_token', ''),
                     'position': entity.get('position', (0, 0)),
                     'confidence': entity.get('confidence', 1.0),
+                    'detected_by': entity.get('detected_by', 'unknown'),
                     'block_id': block_id,
                     'processing_type': 'text'
                 }
@@ -204,6 +409,7 @@ class DocumentMasker:
                         'masked_text': entity.get('masking_token', ''),
                         'position': entity.get('position', (0, 0)),
                         'confidence': entity.get('confidence', 1.0),
+                        'detected_by': entity.get('detected_by', 'unknown'),
                         'block_id': block_id,
                         'processing_type': 'image',
                         'mask_region': mask_region

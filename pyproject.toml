@@ -59,6 +59,7 @@ dependencies = [
     "python-pptx>=1.0.0",
     "simplejson>=3.19.2",
     "sortedcontainers>=2.4.0",
+    "openai>=1.0.0"
 ]
 
 [project.optional-dependencies]
