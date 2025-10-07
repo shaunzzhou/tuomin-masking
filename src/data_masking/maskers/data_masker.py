@@ -8,7 +8,7 @@ import uuid
 import pickle
 import logging
 from typing import Dict, List, Any, Optional, Tuple
-from src.data_masking.NER_model import CombinedEntityExtractor
+from src.data_masking.entity_extractors import CombinedEntityExtractor
 from .change_tracker import MaskingChangeTracker
 
 logger = logging.getLogger(__name__)
@@ -102,49 +102,57 @@ class DataMasker:
         if not text or not text.strip():
             return text, []
 
-        # 提取实体
         entities = self.entity_extractor.extract_entities(text)
+        return self.mask_text_with_entities(text, entities)
 
+    def mask_text_with_entities(
+        self, text: str, entities: Optional[List[Dict[str, Any]]]
+    ) -> Tuple[str, List[Dict[str, Any]]]:
+        if not text or not text.strip():
+            return text, []
+
+        entities = entities or []
         # 按位置从后往前排序，避免位置偏移问题
-        entities.sort(key=lambda x: x['start'], reverse=True)
+        filtered_entities = [
+            entity
+            for entity in entities
+            if isinstance(entity.get('start'), int)
+            and isinstance(entity.get('end'), int)
+            and entity['start'] >= 0
+            and entity['end'] > entity['start']
+        ]
+        filtered_entities.sort(key=lambda x: x['start'], reverse=True)
 
         masked_text = text
         masking_info = []
 
-        for entity in entities:
+        for entity in filtered_entities:
             original_text = entity['text']
             entity_type = entity['label']
             start_pos = entity['start']
             end_pos = entity['end']
 
-            # 检查是否已经存在脱敏标记
             existing_token = self._find_existing_masking_token(original_text)
 
             if existing_token:
-                # 使用已存在的脱敏标记
                 masking_token = existing_token
             else:
-                # 生成新的脱敏标记
                 masking_token = self._generate_masking_token(entity_type, original_text)
-                # 保存映射关系
                 self.masking_map[original_text] = masking_token
 
-            # 替换文本
             masked_text = masked_text[:start_pos] + masking_token + masked_text[end_pos:]
 
-            # 记录脱敏信息
             masking_info.append({
                 'original_text': original_text,
                 'masking_token': masking_token,
                 'entity_type': entity_type,
                 'position': (start_pos, end_pos),
-                'confidence': entity.get('confidence', 1.0)
+                'confidence': float(entity.get('confidence', 1.0)),
+                'detected_by': entity.get('detected_by', 'unknown')
             })
 
-        # 保存映射表
         self._save_masking_map()
 
-        # 记录脱敏更改
         if self.change_tracker and masking_info:
             self.change_tracker.record_masking_changes(
                 document_name="text_document",

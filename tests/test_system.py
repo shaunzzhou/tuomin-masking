@@ -47,7 +47,7 @@ def test_ner_model():
     print("\n测试NER模型...")
     
     try:
-        from Data_Masking.NER_model import CombinedEntityExtractor
+        from Data_Masking.entity_extractors import CombinedEntityExtractor
         
         extractor = CombinedEntityExtractor()
         print("✓NER模型创建成功")

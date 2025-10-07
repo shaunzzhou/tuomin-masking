@@ -24,7 +24,7 @@ def test_imports():
         return False
     
     try:
-        from src.data_masking.NER_model import CombinedEntityExtractor
+        from src.data_masking.entity_extractors import CombinedEntityExtractor
         print("✓NER模型模块导入成功")
     except Exception as e:
         print(f"✗NER模型模块导入失败: {e}")
@@ -52,7 +52,7 @@ def test_ner_model():
     print("\n测试NER模型...")
     
     try:
-        from src.data_masking.NER_model import CombinedEntityExtractor
+        from src.data_masking.entity_extractors import CombinedEntityExtractor
         
         # 创建提取器（不加载模型，只测试类创建）
         extractor = CombinedEntityExtractor()

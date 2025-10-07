@@ -19,7 +19,7 @@
 
   2.2 实体识别
 
-  在Data_Masking/NER_model.py文件中，项目使用了ModelScope（魔搭）平台的NER模型：
+  在Data_Masking/entity_extractors.py 文件中，项目实现了规则+LLM 的实体抽取逻辑：
 
    - 使用iic/nlp_raner_named-entity-recognition_chinese-base-generic模型来识别中文文本中的命名实体。
    - 支持识别的实体类型包括人名、地名、机构名等。

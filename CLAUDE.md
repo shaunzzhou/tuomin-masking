@@ -18,7 +18,7 @@ This is a Chinese document masking tool (文档脱敏工具) that uses AI to ide
 ### Key Modules
 
 - `src/data_masking/maskers/document_masker.py`: Main document masking orchestrator
-- `src/data_masking/NER_model.py`: Named Entity Recognition model integration
+- `src/data_masking/entity_extractors.py`: Entity extraction utilities (regex + LLM)
 - `src/data_masking/maskers/data_masker.py`: Core masking/unmasking functionality
 - `src/doc_preprocess/pdf2md.py`: PDF to markdown conversion
 
