@@ -74,6 +74,5 @@ debug_*.pdf
 debug_*.docx
 debug_*.pptx
 *.tmp
-*.tmp
 
 /data/
