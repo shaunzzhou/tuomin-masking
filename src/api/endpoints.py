@@ -10,7 +10,7 @@ from typing import Dict, Any, Optional
 from pathlib import Path
 
 from fastapi import APIRouter, File, UploadFile, Form, HTTPException, Depends, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse
 
 from ..core.auth import required_auth
 from ..core.logging import create_request_logger, security_logger
@@ -154,14 +154,23 @@ async def mask_document(
             request_logger=req_logger,
         )
 
-        req_logger.log_request_end(
-            "success",
-            total_entities_masked=result.masking_result.masking_stats.get(
-                "total_entities_masked", 0
-            ),
+        total_entities_masked = result.masking_result.masking_stats.get(
+            "total_entities_masked", 0
         )
+        req_logger.log_request_end("success", total_entities_masked=total_entities_masked)
 
-        return JSONResponse(content=result.api_response.to_dict())
+        response_headers = {
+            "X-Masking-File-Id": result.file_id,
+            "X-Masking-Document-Type": result.document_type,
+            "X-Masking-Entities-Masked": str(total_entities_masked),
+        }
+
+        return FileResponse(
+            path=str(result.output_path),
+            filename=result.output_filename,
+            media_type=result.media_type,
+            headers=response_headers,
+        )
 
     except HTTPException as exc:
         req_logger.log_request_end("failed", error_message=str(exc.detail))

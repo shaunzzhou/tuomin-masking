@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import mimetypes
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -11,13 +12,7 @@ from typing import Any, Dict, Optional
 from src.core.file_manager import FileManager
 from src.core.logging import RequestLogger
 from src.core.metrics import record_mask_request
-from src.core.schemas import (
-    ApiResponse,
-    MaskedBlock,
-    MaskingRecord,
-    MaskingResult,
-    ParsedDocument,
-)
+from src.core.schemas import MaskedBlock, MaskingRecord, MaskingResult, ParsedDocument
 from src.data_masking.maskers.document_masker import DocumentMasker
 from src.doc_postprocess.core.output_manager import OutputManager
 from src.doc_preprocess.core.router import ProcessingRouter
@@ -30,14 +25,44 @@ class MaskingServiceError(Exception):
 
 
 @dataclass
+class GeneratedOutput:
+    """Primary artefact information produced by the masking pipeline."""
+
+    path: Path
+    document_type: str
+    filename: str
+    media_type: str
+    raw: Dict[str, Any]
+
+
+@dataclass
 class MaskingServiceResult:
     """Result returned after a successful masking pipeline run."""
 
-    api_response: ApiResponse
     masking_result: MaskingResult
     parsed_document: ParsedDocument
     file_id: str
-    output_files: Dict[str, Any]
+    output: GeneratedOutput
+
+    @property
+    def output_path(self) -> Path:
+        return self.output.path
+
+    @property
+    def document_type(self) -> str:
+        return self.output.document_type
+
+    @property
+    def output_filename(self) -> str:
+        return self.output.filename
+
+    @property
+    def media_type(self) -> str:
+        return self.output.media_type
+
+    @property
+    def output_files(self) -> Dict[str, Any]:
+        return self.output.raw
 
 
 class MaskingService:
@@ -124,7 +149,7 @@ class MaskingService:
                 request_logger.log_result_generation("start")
 
             output_started = time.perf_counter()
-            api_response, output_files = await self._generate_api_response(
+            generated_output = await self._build_output_details(
                 masking_result=masking_result,
                 file_id=file_id,
                 original_filename=file_name,
@@ -135,7 +160,7 @@ class MaskingService:
                 request_logger.log_result_generation(
                     "end",
                     duration=round(output_duration, 3),
-                    output_formats=list(output_files.keys()),
+                    output_formats=[generated_output.document_type],
                 )
 
             await self.file_manager.update_file_status(file_id, "completed")
@@ -143,11 +168,10 @@ class MaskingService:
             record_mask_request("success", time.perf_counter() - overall_started)
 
             return MaskingServiceResult(
-                api_response=api_response,
                 masking_result=masking_result,
                 parsed_document=parsed_document,
                 file_id=file_id,
-                output_files=output_files,
+                output=generated_output,
             )
 
         except MaskingServiceError:
@@ -326,128 +350,84 @@ class MaskingService:
 
         parsed_document.document_info["pptx_masked_content"] = pptx_updates
 
-    async def _generate_api_response(
+    async def _build_output_details(
         self,
         *,
         masking_result: MaskingResult,
         file_id: str,
         original_filename: str,
-    ) -> tuple[ApiResponse, Dict[str, Any]]:
-        """Generate API response payload after masking."""
+    ) -> GeneratedOutput:
+        """Produce the primary artefact details as response to api/v1/mask."""
 
         output_files = self.output_manager.generate_outputs(
             masking_result, file_id, original_filename
         )
 
-        download_urls = self._build_download_urls(output_files)
+        primary_path = self._resolve_primary_path(output_files)
+        document_type = (output_files.get("document_type") or primary_path.suffix.lstrip(".")).lower()
+        media_type = self._guess_media_type(document_type, primary_path)
 
-        file_info = await self.file_manager.get_file_info(file_id)
-        masked_content = ""
-        document_type = output_files.get("document_type", "markdown")
-
-        if "masked_document" in output_files:
-            try:
-                if document_type == "image":
-                    masked_content = (
-                        "图像文件路径: "
-                        + output_files.get(
-                            "output_path", output_files.get("masked_document", "")
-                        )
-                    )
-                elif document_type == "pdf":
-                    file_path = output_files.get(
-                        "output_path", output_files.get("masked_document", "")
-                    )
-                    masked_content = f"PDF文件已生成: {file_path}"
-                elif document_type == "docx":
-                    file_path = output_files.get(
-                        "output_path", output_files.get("masked_document", "")
-                    )
-                    masked_content = f"DOCX文件已生成: {file_path}"
-                else:
-                    file_path = output_files.get(
-                        "output_path", output_files.get("masked_document", "")
-                    )
-                    with open(file_path, "r", encoding="utf-8") as handle:
-                        masked_content = handle.read()
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("读取脱敏文档失败: %s", exc)
-        else:
-            logger.warning("输出文件中没有 masked_document 字段")
-
-        response_data = {
-            "masked_document": masked_content,
-            "document_type": document_type,
-            "masking_info": {
-                record.entity_id: record.to_dict()
-                for record in masking_result.masking_records
-            },
-            "processing_report": (
-                f"成功处理 {len(masking_result.masked_blocks)} 个文档块，"
-                f"发现并脱敏 {len(masking_result.masking_records)} 个敏感实体 "
-                f"(处理类型: {document_type})"
-            ),
-            "statistics": {
-                "total_entities_masked": masking_result.masking_stats.get(
-                    "total_entities_masked", 0
-                ),
-                "processing_time": masking_result.masking_stats.get(
-                    "masking_duration", 0.0
-                ),
-                "document_pages": masking_result.document_info.get("total_pages", 1),
-                "entities_by_type": masking_result.masking_stats.get(
-                    "entities_by_type", {}
-                ),
-                "processing_method": masking_result.document_info.get(
-                    "processing_method", "unknown"
-                ),
-            },
-            "file_info": {
-                "expires_at": file_info["expires_at"] if file_info else "",
-                "expires_in_minutes": (
-                    file_info["expires_in_seconds"] // 60 if file_info else 0
-                ),
-                "output_files": output_files,
-                "download_urls": download_urls,
-            },
-        }
-
-        api_response = ApiResponse(
-            success=True,
-            message="文档脱敏成功",
-            data=response_data,
-            warnings=masking_result.warnings,
+        return GeneratedOutput(
+            path=primary_path,
+            document_type=document_type,
+            filename=primary_path.name,
+            media_type=media_type,
+            raw=output_files,
         )
 
-        return api_response, output_files
+    def _resolve_primary_path(self, output_files: Dict[str, Any]) -> Path:
+        """Locate the main artefact path within the generator metadata."""
 
-    def _build_download_urls(self, output_files: Dict[str, Any]) -> Dict[str, str]:
-        """Construct download URLs scoped to the outputs directory."""
+        candidate_keys = (
+            "output_path",
+            "masked_document_path",
+            "markdown_document_path",
+            "masked_document",
+        )
 
-        download_urls: Dict[str, str] = {}
+        tried_paths: set[str] = set()
 
-        def register(alias: str, *candidate_keys: str) -> None:
-            for key in candidate_keys:
-                value = output_files.get(key)
-                if not value:
+        for key in candidate_keys:
+            candidate = output_files.get(key)
+            if not candidate:
+                continue
+
+            raw_path = Path(candidate)
+            candidate_paths = [raw_path]
+
+            if not raw_path.is_absolute():
+                candidate_paths.append(self.output_dir / raw_path)
+
+            for candidate_path in candidate_paths:
+                resolved_path = candidate_path.resolve()
+                resolved_key = str(resolved_path)
+                if resolved_key in tried_paths:
                     continue
+                tried_paths.add(resolved_key)
 
-                value_path = Path(value)
-                try:
-                    relative_path = value_path.resolve().relative_to(self.output_dir.resolve())
-                except ValueError:
-                    logger.warning("跳过不可下载的输出文件: %s", value_path)
-                    continue
+                if resolved_path.exists():
+                    return resolved_path
 
-                download_urls[alias] = f"/download/{relative_path.as_posix()}"
-                return
+        raise MaskingServiceError("未生成有效的输出文件")
 
-        register("masked_document", "masked_document_path", "output_path", "masked_document")
-        register("markdown_document", "markdown_document_path", "markdown_document")
-        register("mask_report", "mask_report_path", "mask_report")
-        register("statistics", "statistics_path", "statistics")
+    @staticmethod
+    def _guess_media_type(document_type: str, output_path: Path) -> str:
+        """Select an appropriate media type for the generated artefact."""
 
-        if "mask_report" in download_urls and "report" not in download_urls:
-            download_urls["report"] = download_urls["mask_report"]
+        explicit_types = {
+            "pdf": "application/pdf",
+            "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "word": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            "markdown": "text/markdown; charset=utf-8",
+        }
 
-        return download_urls
+        if document_type in explicit_types:
+            return explicit_types[document_type]
+
+        if document_type == "image":
+            mime_type, _ = mimetypes.guess_type(str(output_path))
+            return mime_type or "application/octet-stream"
+
+        mime_type, _ = mimetypes.guess_type(str(output_path))
+        return mime_type or "application/octet-stream"

@@ -58,9 +58,15 @@ class PDFGenerator(BaseDocumentGenerator):
         styles = getSampleStyleSheet()
 
         # 确定要使用的字体名称
-        has_chinese_fonts = hasattr(self, '_chinese_font_available') and self._chinese_font_available
-        normal_font = 'ChineseFont' if has_chinese_fonts else 'Helvetica'
-        bold_font = 'ChineseFont - Bold' if has_chinese_fonts else 'Helvetica - Bold'
+        font_name = getattr(self, '_chinese_font_name', None)
+        bold_font_name = getattr(self, '_chinese_bold_font_name', None)
+
+        if font_name:
+            normal_font = font_name
+            bold_font = bold_font_name or font_name
+        else:
+            normal_font = 'Helvetica'
+            bold_font = 'Helvetica-Bold'
 
         print(f"🔍 使用字体: normal={normal_font}, bold={bold_font}")
         logger.info(f"🔍 使用字体: normal={normal_font}, bold={bold_font}")
@@ -141,15 +147,19 @@ class PDFGenerator(BaseDocumentGenerator):
             if hasattr(self, '_fonts_registered') and self._fonts_registered:
                 return
 
+            self._chinese_font_name = None
+            self._chinese_bold_font_name = None
+            self._chinese_font_available = False
+
             # 根据操作系统选择字体路径
             system = platform.system()
 
             if system == "Darwin":  # macOS
                 font_paths = [
-                    "/System / Library / Fonts / STHeiti Medium.ttc",     # 华文黑体
-                    "/System / Library / Fonts / STHeiti Light.ttc",      # 华文黑体 Light
-                    "/System / Library / Fonts / Supplemental / Songti.ttc", # 宋体
-                    "/Library / Fonts / Arial Unicode MS.ttf",          # Arial Unicode MS
+                    "/System/Library/Fonts/STHeiti Medium.ttc",     # 华文黑体
+                    "/System/Library/Fonts/STHeiti Light.ttc",
+                    "/System/Library/Fonts/Supplemental/Songti.ttc",
+                    "/Library/Fonts/Arial Unicode MS.ttf",
                 ]
                 # 尝试找到支持中文的字体
                 chinese_font_path = None
@@ -162,9 +172,9 @@ class PDFGenerator(BaseDocumentGenerator):
 
             elif system == "Linux":
                 font_paths = [
-                    "/usr / share / fonts / truetype / droid / DroidSansFallbackFull.ttf",
-                    "/usr / share / fonts / truetype / wqy / wqy - microhei.ttc",
-                    "/usr / share / fonts / truetype / arphic / uming.ttc",
+                    "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
+                    "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+                    "/usr/share/fonts/truetype/arphic/uming.ttc",
                 ]
                 chinese_font_path = None
                 for font_path in font_paths:
@@ -174,8 +184,8 @@ class PDFGenerator(BaseDocumentGenerator):
 
             elif system == "Windows":
                 font_paths = [
-                    "C:/Windows / Fonts / simsun.ttc",
-                    "C:/Windows / Fonts / msyh.ttc",  # 微软雅黑
+                    "C:/Windows/Fonts/simsun.ttc",
+                    "C:/Windows/Fonts/msyh.ttc",  # 微软雅黑
                 ]
                 chinese_font_path = None
                 for font_path in font_paths:
@@ -192,33 +202,55 @@ class PDFGenerator(BaseDocumentGenerator):
                     logger.info(f"🔍 尝试注册中文字体: {chinese_font_path}")
 
                     pdfmetrics.registerFont(TTFont('ChineseFont', chinese_font_path))
-                    pdfmetrics.registerFont(TTFont('ChineseFont - Bold', chinese_font_path))  # 使用同一字体作为粗体
+                    pdfmetrics.registerFont(TTFont('ChineseFont-Bold', chinese_font_path))  # 使用同一字体作为粗体
 
                     # 添加字体映射
                     addMapping('ChineseFont', 0, 0, 'ChineseFont')  # normal
-                    addMapping('ChineseFont', 1, 0, 'ChineseFont - Bold')  # bold
+                    addMapping('ChineseFont', 1, 0, 'ChineseFont-Bold')  # bold
 
                     print(f"✅ 成功注册中文字体: {chinese_font_path}")
                     logger.info(f"✅ 成功注册中文字体: {chinese_font_path}")
                     self._fonts_registered = True
                     self._chinese_font_available = True
+                    self._chinese_font_name = 'ChineseFont'
+                    self._chinese_bold_font_name = 'ChineseFont-Bold'
                     return
                 except Exception as e:
                     print(f"❌ 注册中文字体失败: {str(e)}")
                     logger.warning(f"注册中文字体失败: {str(e)}")
 
-            # 如果没有找到中文字体，使用ReportLab内置字体并记录警告
-            print("⚠️ 未找到中文字体，PDF可能无法正确显示中文字符")
-            logger.warning("未找到中文字体，PDF可能无法正确显示中文字符")
-            logger.warning("建议安装中文字体以获得更好的显示效果")
+            from reportlab.pdfbase.cidfonts import UnicodeCIDFont
 
-            # 使用内置字体作为备用
+            pdfmetrics.registerFont(UnicodeCIDFont('STSong-Light'))
+            addMapping('STSong-Light', 0, 0, 'STSong-Light')
+            addMapping('STSong-Light', 1, 0, 'STSong-Light')
+
+            logger.info("未找到系统中文字体，使用内置 STSong-Light 作为备用")
             self._fonts_registered = True
-            self._chinese_font_available = False
+            self._chinese_font_available = True
+            self._chinese_font_name = 'STSong-Light'
+            self._chinese_bold_font_name = 'STSong-Light'
+            return
 
         except Exception as e:
             print(f"❌ 字体注册过程出错: {str(e)}")
             logger.error(f"字体注册过程出错: {str(e)}")
-            # 使用内置字体作为备用
-            self._fonts_registered = True
-            self._chinese_font_available = False
+            try:
+                from reportlab.pdfbase import pdfmetrics
+                from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+                from reportlab.lib.fonts import addMapping
+
+                pdfmetrics.registerFont(UnicodeCIDFont('STSong-Light'))
+                addMapping('STSong-Light', 0, 0, 'STSong-Light')
+                addMapping('STSong-Light', 1, 0, 'STSong-Light')
+                self._fonts_registered = True
+                self._chinese_font_available = True
+                self._chinese_font_name = 'STSong-Light'
+                self._chinese_bold_font_name = 'STSong-Light'
+                logger.info("已回退使用内置 STSong-Light 字体")
+            except Exception as inner_exc:
+                logger.error(f"备用字体注册失败: {inner_exc}")
+                self._fonts_registered = True
+                self._chinese_font_available = False
+                self._chinese_font_name = None
+                self._chinese_bold_font_name = None
