@@ -220,9 +220,10 @@ class DocumentMasker:
             confidence = float(entity.get('confidence', 1.0))
             detected_by = entity.get('detected_by', 'unknown')
 
+            expected_token = self.data_masker._generate_masking_token(label, text)
             token = self.data_masker._find_existing_masking_token(text)
-            if not token:
-                token = self.data_masker._generate_masking_token(label, text)
+            if token != expected_token:
+                token = expected_token
                 self.data_masker.masking_map[text] = token
                 mask_map_updated = True
 
