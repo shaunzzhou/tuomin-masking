@@ -1,0 +1,39 @@
+version: '3.8'
+
+services:
+  tuomin-app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: tuomin-service
+    restart: unless-stopped
+    ports:
+      - "8011:8000"
+    volumes:
+      - ./data:/app/data
+      - ./logs:/app/logs
+    env_file:
+      - .env
+    environment:
+      - HOST=0.0.0.0
+      - PORT=8000
+      - LOG_FORMAT=json
+      - LOG_FILE=logs/masking_service.log
+      - METRICS_ENABLED=true
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+    networks:
+      - tuomin-network
+
+networks:
+  tuomin-network:
+    driver: bridge
+    ipam:
+      driver: default
+      config:
+        - subnet: 172.50.0.0/16
+          gateway: 172.50.0.1

@@ -28,7 +28,7 @@ from ..services.masking_service import MaskingService, MaskingServiceError
 logger = logging.getLogger(__name__)
 
 # 创建API路由器
-router = APIRouter(prefix="/api/v1", tags=["Document Masking API"])
+router = APIRouter(tags=["Document Masking API"])
 
 # 配置参数
 SUPPORTED_EXTENSIONS = {'.pdf', '.docx', '.pptx', '.jpg', '.jpeg', '.png', '.bmp', '.tiff'}
