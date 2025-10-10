@@ -70,7 +70,7 @@ class PaddleOCRDocumentParser:
                     mime_prefix = 'application/pdf'
                 else:
                     mime_prefix = f"image/{suffix.lstrip('.')}" or 'application/octet-stream'
-                data_uri = f"data:{mime_prefix};base64,{file_base64}"
+                # data_uri = f"data:{mime_prefix};base64,{file_base64}"
 
                 # 根据文件类型确定fileType参数
                 file_ext = file_path.lower()
@@ -81,7 +81,7 @@ class PaddleOCRDocumentParser:
 
                 # API请求参数
                 request_data = {
-                    "file": data_uri,
+                    "file": file_base64,
                     "fileType": file_type,
                     "visualize": False
                 }
