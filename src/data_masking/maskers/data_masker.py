@@ -4,7 +4,6 @@
 """
 
 import re
-import uuid
 import pickle
 import logging
 from typing import Dict, List, Any, Optional, Tuple
@@ -69,13 +68,24 @@ class DataMasker:
         Returns:
             脱敏标记
         """
-        # 生成唯一ID
-        unique_id = str(uuid.uuid4())[:8]
+        text = original_text or ""
+        if not text:
+            return "***"
 
-        # 创建脱敏标记
-        masking_token = f"__MASKED_{entity_type}_{unique_id}__"
+        entity_label = (entity_type or "").lower()
+        if entity_label == "email":
+            masked_chars = []
+            for char in text:
+                if char == "@":
+                    masked_chars.append(char)
+                elif char.isspace():
+                    masked_chars.append(char)
+                else:
+                    masked_chars.append("*")
+            return "".join(masked_chars)
 
-        return masking_token
+        masked_chars = ["*" if not char.isspace() else char for char in text]
+        return "".join(masked_chars)
 
     def _find_existing_masking_token(self, original_text: str) -> Optional[str]:
         """
@@ -132,12 +142,13 @@ class DataMasker:
             start_pos = entity['start']
             end_pos = entity['end']
 
+            expected_token = self._generate_masking_token(entity_type, original_text)
             existing_token = self._find_existing_masking_token(original_text)
 
-            if existing_token:
+            if existing_token == expected_token:
                 masking_token = existing_token
             else:
-                masking_token = self._generate_masking_token(entity_type, original_text)
+                masking_token = expected_token
                 self.masking_map[original_text] = masking_token
 
             masked_text = masked_text[:start_pos] + masking_token + masked_text[end_pos:]
