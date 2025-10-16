@@ -8,9 +8,9 @@ from typing import Any, Dict, List
 
 from src.core.settings import AppSettings, get_settings
 from ..pdf.docling import DoclingDocumentParser
+from ..pdf.layout_pdf import LayoutPDFParser
 from ..pdf.paddle_ocr import PaddleOCRDocumentParser
 from ..image.ocr_parser import PaddleOCRImageParser
-from ..pdf.magic_pdf import process_pdf_file
 from ...core.schemas import ParsedDocument, DocumentBlock
 
 try:
@@ -34,6 +34,7 @@ class ProcessingRouter:
         self.docling_parser = DoclingDocumentParser(self.settings)
         self.paddle_ocr_parser = PaddleOCRDocumentParser(self.settings)
         self.paddle_ocr_image_parser = PaddleOCRImageParser(self.settings)
+        self.layout_pdf_parser = LayoutPDFParser()
         if DocxStructureExtractor is None:
             logger.warning("未安装python-docx，DOCX解析将不可用")
             self.docx_extractor = None
@@ -56,7 +57,6 @@ class ProcessingRouter:
 
         self.confidence_threshold = self.settings.confidence_threshold
         self.preferred_processor = self.settings.preferred_pdf_processor
-        self.force_magic_pdf = self.settings.force_magic_pdf
 
     async def route_document(self, file_path: str) -> ParsedDocument:
         file_path_obj = Path(file_path)
@@ -88,54 +88,72 @@ class ProcessingRouter:
         return type_mapping.get(extension, 'unknown')
 
     async def _route_pdf_processing(self, file_path: str) -> ParsedDocument:
-        if self.force_magic_pdf:
-            logger.info("强制使用magic-pdf处理PDF文件")
-            return await self._process_with_magic_pdf(file_path)
-
-        if self.preferred_processor == "paddle_ocr":
-            return await self._try_paddle_ocr_with_fallback(file_path)
-        if self.preferred_processor == "docling":
-            return await self._try_docling_with_fallback(file_path)
-        return await self._process_with_magic_pdf(file_path)
-
-    async def _try_paddle_ocr_with_fallback(self, file_path: str) -> ParsedDocument:
+        # Always attempt layout/PyMuPDF first unless explicitly forced otherwise.
+        layout_doc: ParsedDocument | None = None
         try:
-            if self.paddle_ocr_parser.validate_config():
-                logger.info("使用PaddleOCR API处理PDF文件")
-                parsed_doc = await self.paddle_ocr_parser.parse_document(file_path)
-                quality_score = self._evaluate_parsing_quality(parsed_doc)
-                logger.info("PaddleOCR解析质量评分: %.2f", quality_score)
-                if quality_score >= self.confidence_threshold:
-                    logger.info("PaddleOCR解析质量满足要求，使用PaddleOCR结果")
-                    return parsed_doc
-                logger.warning("PaddleOCR解析质量不满足要求，降级到Docling")
+            layout_doc = await self._process_with_layout_pdf(file_path)
+            if self._layout_doc_has_text(layout_doc):
+                logger.info("layout_pdf解析结果可用，直接返回")
+                return layout_doc
+            logger.info("layout_pdf解析缺少文本，尝试PaddleOCR处理")
         except Exception as exc:  # noqa: BLE001
-            logger.warning("PaddleOCR处理失败，降级到Docling: %s", exc)
+            logger.warning("layout_pdf解析失败：%s", exc)
 
-        return await self._try_docling_with_fallback(file_path)
-
-    async def _try_docling_with_fallback(self, file_path: str) -> ParsedDocument:
+        # If preferred processor explicitly set to paddle or layout doc lacked text, try paddle.
         try:
-            if self.docling_parser.validate_config():
-                logger.info("使用Docling API处理PDF文件")
-                parsed_doc = await self.docling_parser.parse_document(file_path)
-                quality_score = self._evaluate_parsing_quality(parsed_doc)
-                logger.info("Docling解析质量评分: %.2f", quality_score)
-                if quality_score >= self.confidence_threshold:
-                    logger.info("Docling解析质量满足要求，使用Docling结果")
-                    return parsed_doc
-                logger.warning("Docling解析质量不满足要求，降级到magic-pdf")
+            paddle_doc = await self._try_paddle_ocr(file_path)
+            if paddle_doc:
+                return paddle_doc
         except Exception as exc:  # noqa: BLE001
-            logger.warning("Docling处理失败，降级到magic-pdf: %s", exc)
+            logger.warning("PaddleOCR 处理失败，尝试 Docling: %s", exc)
 
-        return await self._process_with_magic_pdf(file_path)
+        # Finally attempt Docling.
+        return await self._try_docling(file_path)
 
-    async def _process_with_magic_pdf(self, file_path: str) -> ParsedDocument:
-        logger.info("使用magic-pdf处理PDF文件")
-        pdf_result = process_pdf_file(file_path, str(self.settings.output_dir))
-        if not pdf_result['success']:
-            raise Exception(f"magic-pdf处理失败: {pdf_result['message']}")
-        return self._convert_magic_pdf_result(pdf_result, file_path)
+    async def _try_paddle_ocr(self, file_path: str) -> ParsedDocument | None:
+        if not self.paddle_ocr_parser.validate_config():
+            logger.info("PaddleOCR配置无效，跳过该解析器")
+            return None
+
+        logger.info("尝试使用PaddleOCR处理PDF文件")
+        parsed_doc = await self.paddle_ocr_parser.parse_document(file_path)
+        quality_score = self._evaluate_parsing_quality(parsed_doc)
+        logger.info("PaddleOCR解析质量评分: %.2f", quality_score)
+        if quality_score >= self.confidence_threshold:
+            logger.info("PaddleOCR解析质量满足要求，使用PaddleOCR结果")
+            return parsed_doc
+        logger.warning("PaddleOCR解析质量不足，尝试Docling")
+        return None
+
+    async def _try_docling(self, file_path: str) -> ParsedDocument:
+        if not self.docling_parser.validate_config():
+            raise Exception("Docling API配置不完整，无法降级")
+
+        logger.info("使用Docling API处理PDF文件")
+        parsed_doc = await self.docling_parser.parse_document(file_path)
+        quality_score = self._evaluate_parsing_quality(parsed_doc)
+        logger.info("Docling解析质量评分: %.2f", quality_score)
+        if quality_score >= self.confidence_threshold:
+            logger.info("Docling解析质量满足要求，使用Docling结果")
+            return parsed_doc
+        logger.warning("Docling解析质量不足，返回解析结果供后续处理")
+        return parsed_doc
+
+    async def _process_with_layout_pdf(self, file_path: str) -> ParsedDocument:
+        logger.info("使用layout_pdf解析器处理PDF文件")
+        parsed = self.layout_pdf_parser.parse_document(file_path)
+        return parsed
+
+    def _layout_doc_has_text(self, parsed_document: ParsedDocument | None) -> bool:
+        if not parsed_document or not parsed_document.success:
+            return False
+        stats = parsed_document.processing_stats or {}
+        if stats.get("text_blocks"):
+            return True
+        for block in parsed_document.document_blocks:
+            if block.processing_type == "text" and block.content and block.content.strip():
+                return True
+        return False
 
     async def _process_image_file(self, file_path: str) -> ParsedDocument:
         logger.info("使用PaddleOCR图像解析器处理图像文件")
@@ -362,62 +380,3 @@ class ProcessingRouter:
         block_types = {block.block_type for block in blocks}
         return min(1.0, len(block_types) / 5)
 
-    def _convert_magic_pdf_result(self, pdf_result: Dict[str, Any], file_path: str) -> ParsedDocument:
-        content_list = pdf_result.get('content_list_content', [])
-        document_blocks = []
-        for idx, content_item in enumerate(content_list):
-            if isinstance(content_item, dict):
-                block_type = content_item.get('type', 'paragraph')
-                content = content_item.get('content', '')
-                level = content_item.get('level', 0)
-            elif isinstance(content_item, str):
-                block_type = 'paragraph'
-                content = content_item
-                level = 0
-            else:
-                continue
-
-            block = DocumentBlock(
-                block_id=f"block_{idx+1}",
-                block_type=block_type,
-                processing_type=self._determine_processing_type_from_content(content, block_type),
-                content=content,
-                level=level,
-                confidence=0.7,
-                metadata={
-                    "source": "magic-pdf",
-                    "original_index": idx,
-                },
-            )
-            document_blocks.append(block)
-
-        document_info = {
-            "total_pages": pdf_result.get('total_pages', 1),
-            "file_type": "pdf",
-            "processing_method": "magic_pdf",
-            "original_filename": Path(file_path).name,
-        }
-
-        processing_stats = {
-            "total_blocks": len(document_blocks),
-            "parse_duration": 0.0,
-            "text_extraction_confidence": 0.7,
-        }
-
-        return ParsedDocument(
-            success=True,
-            document_blocks=document_blocks,
-            document_info=document_info,
-            processing_stats=processing_stats,
-            warnings=[],
-        )
-
-    def _determine_processing_type_from_content(self, content: str, block_type: str) -> str:
-        if block_type in {"image", "figure", "chart"}:
-            return "image"
-        if len(content.strip()) < 10:
-            return "image"
-        special_char_ratio = sum(1 for c in content if not c.isalnum() and not c.isspace()) / max(len(content), 1)
-        if special_char_ratio > 0.3:
-            return "image"
-        return "text"

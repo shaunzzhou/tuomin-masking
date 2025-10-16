@@ -85,8 +85,8 @@ uv run python dev_scripts/test_complete_image_masking.py
 - API 与 Web 路由通过 `src/dependencies.get_masking_service` 注入共享组件，避免直接引用全局变量。
 - `ProcessingRouter` 与 `OutputManager` 在应用启动时创建并复用，减少每次请求的初始化开销。
 - `src/services/masking_service.py` 将解析 → 脱敏 → 输出的主流程集中在一个可复用的服务中。
-- `src/doc_preprocess/pdf/magic_pdf.py` 提供 magic-pdf 兼容路径，作为 Docling/Paddle OCR 失败时的统一回退。
-- PyMuPDF (`fitz`) 仍用于 legacy 转换脚本；如不再需要可评估移除。
+- `src/doc_preprocess/pdf/layout_pdf.py` 负责基于 PyMuPDF 的主解析流程，按需降级到 PaddleOCR / Docling。
+- PyMuPDF (`fitz`) 同时用于 PDF 遮挡输出；请确保版本与 `pyproject.toml` 保持一致。
 
 ## 贡献
 欢迎通过 Issue/PR 讨论功能和优化。提交前请确保：

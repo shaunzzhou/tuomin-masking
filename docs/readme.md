@@ -9,13 +9,7 @@
 
   2.1 文档预处理 (PDF -> Markdown)
 
-  在doc_preprocess/pdf2md.py文件中，项目使用了magic_pdf库来处理PDF文件：
-
-   - pdf_to_markdown函数负责将PDF文件转换为Markdown格式。
-   - 该函数会判断PDF是文本型还是扫描版（OCR），然后分别使用pipe_txt_mode或pipe_ocr_mode进行处理。
-   - 最终输出包含两部分：
-     - md_content：完整的Markdown文本
-     - content_list_content：一个包含文档内容结构的列表，每个元素包含类型（如"title"或"text"）、内容和页码等信息
+  在 `src/doc_preprocess/pdf/layout_pdf.py` 中，项目使用 PyMuPDF 直接解析 PDF，提取页码、文本行的坐标、嵌入图片的 xref 等结构化信息。若页面无法提取到文本，再降级到 PaddleOCR 获取内容。
 
   2.2 实体识别
 
@@ -59,10 +53,10 @@
 
   该项目通过以下步骤实现PDF脱敏：
 
-   1. 使用magic_pdf库将PDF文件转换为结构化的Markdown文本和内容列表
-   2. 结合NER模型和正则表达式识别文本中的敏感信息
-   3. 将识别出的敏感信息替换为统一格式的占位符，并保存映射关系
-   4. 输出脱敏后的文档，同时支持通过映射表恢复原始信息
+   1. 使用 PyMuPDF 将 PDF 拆解为带坐标的文本块和图片块；若页面为纯图像，则自动降级到 PaddleOCR，再必要时降级到 Docling。
+   2. 结合 NER 模型和正则表达式识别文本中的敏感信息。
+   3. 将识别出的敏感信息替换为统一格式的占位符，并保存映射关系。
+   4. 直接在原 PDF 上覆盖对应的文字或图像区域；若无法定位则回退到重新排版输出，同时支持通过映射表恢复原始信息。
 
   这种方案的优势在于：
    - 能处理多种类型的PDF文件（文本型和扫描版）

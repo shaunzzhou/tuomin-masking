@@ -34,8 +34,9 @@ def test_imports():
         print("核心路由器导入成功")
         
         # 测试解析器
-        from src.doc_preprocess.parsers.paddle_ocr import PaddleOCRDocumentParser
-        from src.doc_preprocess.parsers.docling import DoclingDocumentParser
+        from src.doc_preprocess.pdf.layout_pdf import LayoutPDFParser
+        from src.doc_preprocess.pdf.paddle_ocr import PaddleOCRDocumentParser
+        from src.doc_preprocess.pdf.docling import DoclingDocumentParser
         print("文档解析器导入成功")
         
         # 测试图像处理
@@ -43,18 +44,14 @@ def test_imports():
         from src.doc_preprocess.image.masking_converter import ImageToMaskingConverter
         print("图像处理模块导入成功")
         
-        # 测试遗留模块
-        from src.doc_preprocess.pdf.magic_pdf import process_pdf_file
-        print("遗留模块导入成功")
-        
         # 测试主模块导入
         from src.doc_preprocess import (
             ProcessingRouter,
+            LayoutPDFParser,
             PaddleOCRDocumentParser,
             DoclingDocumentParser,
             PaddleOCRImageParser,
-            ImageToMaskingConverter,
-            process_pdf_file
+            ImageToMaskingConverter
         )
         print("主模块统一导入成功")
         
@@ -102,8 +99,9 @@ def show_new_structure():
     print("├── core/")
     print("│   ├── __init__.py")
     print("│   └── router.py  # 智能路由器")
-    print("├── parsers/")
+    print("├── pdf/")
     print("│   ├── __init__.py")
+    print("│   ├── layout_pdf.py  # PyMuPDF解析器")
     print("│   ├── paddle_ocr.py  # PaddleOCR文档解析器")
     print("│   └── docling.py  # Docling解析器")
     print("├── image/")
