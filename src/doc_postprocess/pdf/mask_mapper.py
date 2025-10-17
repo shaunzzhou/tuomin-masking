@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from difflib import SequenceMatcher
-from typing import Dict, Iterable, List, Tuple
+from typing import Dict, Iterable, List, Optional, Tuple
 
 from ...core.schemas import DocumentBlock, MaskedBlock
 
@@ -53,8 +53,102 @@ def _collect_bboxes(spans: Iterable[Dict[str, object]], start: int, end: int) ->
             continue
         if span_end <= start or span_start >= end:
             continue
-        bboxes.append(bbox)
+
+        span_text = span.get("text")
+        clipped_bbox = _clip_bbox_to_range(
+            list(map(float, bbox)),
+            int(span_start),
+            int(span_end),
+            start,
+            end,
+            span_text=str(span_text) if span_text else None,
+        )
+        if clipped_bbox:
+            bboxes.append(clipped_bbox)
     return bboxes
+
+def _clip_bbox_to_range(
+    bbox: List[float],
+    span_start: int,
+    span_end: int,
+    target_start: int,
+    target_end: int,
+    span_text: Optional[str] = None,
+) -> List[float] | None:
+    """Clip the bbox so it only covers characters that changed."""
+    total = span_end - span_start
+    if total <= 0:
+        return bbox
+
+    overlap_start = max(target_start, span_start)
+    overlap_end = min(target_end, span_end)
+    if overlap_end <= overlap_start:
+        return None
+
+    ratio_start, ratio_end = _compute_span_ratios(
+        span_start,
+        span_end,
+        target_start,
+        target_end,
+        span_text,
+    )
+
+    x0, y0, x1, y1 = bbox
+    width = x1 - x0
+    height = y1 - y0
+
+    if abs(width) >= abs(height):
+        new_x0 = x0 + width * ratio_start
+        new_x1 = x0 + width * ratio_end
+        if new_x1 <= new_x0:
+            return None
+        return [new_x0, y0, new_x1, y1]
+
+    new_y0 = y0 + height * ratio_start
+    new_y1 = y0 + height * ratio_end
+    if new_y1 <= new_y0:
+        return None
+    return [x0, new_y0, x1, new_y1]
+
+
+def _compute_span_ratios(
+    span_start: int,
+    span_end: int,
+    target_start: int,
+    target_end: int,
+    span_text: Optional[str],
+) -> Tuple[float, float]:
+    offset_start = max(target_start - span_start, 0)
+    offset_end = max(target_end - span_start, 0)
+
+    total_chars = span_end - span_start
+    if not span_text or len(span_text) != total_chars:
+        divisor = max(total_chars, 1)
+        return offset_start / divisor, offset_end / divisor
+
+    weights = [_character_width_weight(ch) for ch in span_text]
+    cumulative: List[float] = [0.0]
+    for weight in weights:
+        cumulative.append(cumulative[-1] + weight)
+
+    total_weight = cumulative[-1]
+    if total_weight <= 0:
+        divisor = max(total_chars, 1)
+        return offset_start / divisor, offset_end / divisor
+
+    ratio_start = cumulative[min(offset_start, len(weights))] / total_weight
+    ratio_end = cumulative[min(offset_end, len(weights))] / total_weight
+    return ratio_start, ratio_end
+
+
+def _character_width_weight(ch: str) -> float:
+    if not ch:
+        return 1.0
+    if ch.isspace():
+        return 0.2
+    if ord(ch) < 128:
+        return 0.55
+    return 1.0
 
 
 def apply_mask_regions(original_blocks: Iterable[DocumentBlock], masked_blocks: Iterable[MaskedBlock]) -> None:

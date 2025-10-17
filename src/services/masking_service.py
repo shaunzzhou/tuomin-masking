@@ -211,6 +211,20 @@ class MaskingService:
         _ = masking_options  # reserved for future use
         mask_result = self.document_masker.mask_document(content_list)
 
+        for entity_id, info in mask_result.get("masking_info", {}).items():
+            logger.info(
+                "masker.decided",
+                extra={"payload": {
+                    "entity_id": entity_id,
+                    "type": info.get("entity_type"),
+                    "block": info.get("block_id"),
+                    "original": info.get("original_text"),
+                    "masked": info.get("masked_text"),
+                    "confidence": info.get("confidence"),
+                }},
+            )
+        
+        print(mask_result)  
         if not mask_result.get("success", False):
             raise MaskingServiceError(mask_result.get("message", "脱敏处理失败"))
 
