@@ -3,10 +3,16 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import logging
 from difflib import SequenceMatcher
+import json
+from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Tuple
 
 from ...core.schemas import DocumentBlock, MaskedBlock
+
+logger = logging.getLogger(__name__)
+_DIAGNOSTIC_RECORDS: List[Dict[str, object]] = []
 
 
 @dataclass
@@ -42,8 +48,18 @@ def _find_changed_ranges(original: str, masked: str) -> List[Tuple[int, int]]:
     return ranges
 
 
-def _collect_bboxes(spans: Iterable[Dict[str, object]], start: int, end: int) -> List[List[float]]:
+def _collect_bboxes(
+    spans: Iterable[Dict[str, object]],
+    start: int,
+    end: int,
+    char_spans: Optional[Iterable[Dict[str, object]]] = None,
+) -> List[List[float]]:
     """Map a character range back to the span bounding boxes."""
+    if char_spans:
+        char_bboxes = _collect_char_level_bboxes(char_spans, start, end)
+        if char_bboxes:
+            return char_bboxes
+
     bboxes: List[List[float]] = []
     for span in spans:
         span_start = span.get("start")
@@ -66,6 +82,71 @@ def _collect_bboxes(spans: Iterable[Dict[str, object]], start: int, end: int) ->
         if clipped_bbox:
             bboxes.append(clipped_bbox)
     return bboxes
+
+
+def _collect_char_level_bboxes(
+    char_spans: Iterable[Dict[str, object]],
+    start: int,
+    end: int,
+) -> List[List[float]]:
+    """Combine character-level boxes into contiguous segments for masking."""
+    filtered: List[Tuple[int, int, int, List[float]]] = []
+
+    for char in char_spans:
+        char_start = char.get("start")
+        char_end = char.get("end")
+        bbox = char.get("bbox")
+        if (
+            bbox is None
+            or char_start is None
+            or char_end is None
+            or char_end <= start
+            or char_start >= end
+        ):
+            continue
+        line_index = int(char.get("line_index", 0))
+        filtered.append(
+            (
+                line_index,
+                int(char_start),
+                int(char_end),
+                [float(coord) for coord in bbox],
+            )
+        )
+
+    if not filtered:
+        return []
+
+    filtered.sort(key=lambda item: (item[0], item[1]))
+
+    combined: List[List[float]] = []
+    current_rect: Optional[List[float]] = None
+    current_line: Optional[int] = None
+    current_range_end: int = -1
+
+    for line_idx, start_idx, end_idx, rect in filtered:
+        if (
+            current_rect is None
+            or current_line != line_idx
+            or start_idx > current_range_end + 1
+        ):
+            if current_rect is not None:
+                combined.append(current_rect)
+            current_rect = rect
+            current_line = line_idx
+            current_range_end = end_idx
+            continue
+
+        current_rect[0] = min(current_rect[0], rect[0])
+        current_rect[1] = min(current_rect[1], rect[1])
+        current_rect[2] = max(current_rect[2], rect[2])
+        current_rect[3] = max(current_rect[3], rect[3])
+        current_range_end = max(current_range_end, end_idx)
+
+    if current_rect is not None:
+        combined.append(current_rect)
+
+    return combined
 
 def _clip_bbox_to_range(
     bbox: List[float],
@@ -169,8 +250,10 @@ def apply_mask_regions(original_blocks: Iterable[DocumentBlock], masked_blocks: 
             continue
 
         spans = []
+        char_spans = None
         if source.metadata:
             spans = source.metadata.get("spans", [])
+            char_spans = source.metadata.get("char_spans")
         if not spans:
             # No coordinate info; skip mapping but leave masked text intact.
             continue
@@ -185,7 +268,17 @@ def apply_mask_regions(original_blocks: Iterable[DocumentBlock], masked_blocks: 
             continue
 
         for start, end in _find_changed_ranges(original_text, masked_text):
-            bboxes = _collect_bboxes(spans, start, end)
+            bboxes = _collect_bboxes(spans, start, end, char_spans=char_spans)
+            _log_mask_diagnostics(
+                block_id=masked_block.block_id,
+                start=start,
+                end=end,
+                spans=spans,
+                char_spans=char_spans,
+                original_text=original_text,
+                masked_text=masked_text,
+                bboxes=bboxes,
+            )
             if not bboxes:
                 continue
             masked_segment = original_text[start:end]
@@ -197,4 +290,87 @@ def apply_mask_regions(original_blocks: Iterable[DocumentBlock], masked_blocks: 
                     "original": masked_segment,
                     "replacement": masked_text[start : start + len(masked_segment)] or "***",
                 }
+            )
+
+def _log_mask_diagnostics(
+    block_id: str,
+    start: int,
+    end: int,
+    spans: Iterable[Dict[str, object]],
+    char_spans: Optional[Iterable[Dict[str, object]]],
+    original_text: str,
+    masked_text: str,
+    bboxes: Optional[List[List[float]]] = None,
+) -> None:
+    """Emit detailed diagnostics for problematic masking spans."""
+    span_list = list(spans)
+    char_list = list(char_spans) if char_spans else []
+
+    record = {
+        "block_id": block_id,
+        "range": [start, end],
+        "char_spans_present": bool(char_list),
+        "original_excerpt": original_text[max(0, start - 20) : min(len(original_text), end + 20)],
+        "masked_excerpt": masked_text[max(0, start - 20) : min(len(masked_text), end + 20)],
+        "spans": [
+            {
+                "start": span.get("start"),
+                "end": span.get("end"),
+                "bbox": span.get("bbox"),
+                "text": span.get("text"),
+            }
+            for span in span_list
+        ],
+    }
+    if bboxes is not None:
+        record["mask_bboxes"] = bboxes
+    if char_list:
+        record["char_spans"] = [
+            {
+                "start": char.get("start"),
+                "end": char.get("end"),
+                "line_index": char.get("line_index"),
+                "bbox": char.get("bbox"),
+                "char": char.get("char"),
+            }
+            for char in char_list
+        ]
+    _DIAGNOSTIC_RECORDS.append(record)
+
+    logger.debug(
+        "Mask diagnostics for block %s range (%d, %d): char_spans=%s",
+        block_id,
+        start,
+        end,
+        "available" if char_list else "missing",
+    )
+    logger.debug("Original text slice: %r", original_text[max(0, start - 20) : min(len(original_text), end + 20)])
+    logger.debug("Masked text slice:   %r", masked_text[max(0, start - 20) : min(len(masked_text), end + 20)])
+
+    for idx, span in enumerate(span_list):
+        if idx >= 10:
+            logger.debug("... %d additional spans omitted", len(span_list) - idx)
+            break
+        logger.debug(
+            " span[%d]: start=%s end=%s bbox=%s text=%r",
+            idx,
+            span.get("start"),
+            span.get("end"),
+            span.get("bbox"),
+            span.get("text"),
+        )
+
+    if char_list:
+        for idx, char in enumerate(char_list):
+            if idx >= 30:
+                logger.debug(" ... %d additional char boxes omitted", len(char_list) - idx)
+                break
+            logger.debug(
+                "  char[%d]: start=%s end=%s line=%s bbox=%s char=%r",
+                idx,
+                char.get("start"),
+                char.get("end"),
+                char.get("line_index"),
+                char.get("bbox"),
+                char.get("char"),
             )

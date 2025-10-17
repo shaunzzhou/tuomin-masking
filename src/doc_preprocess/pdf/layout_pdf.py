@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Sequence
+from typing import Any, Dict, List, Optional, Sequence
 
 import fitz  # PyMuPDF
 
@@ -19,24 +19,78 @@ def _round_bbox(bbox: Sequence[float]) -> List[float]:
     return [round(float(value), 3) for value in bbox]
 
 
-def _build_text_block(block: Dict[str, Any], page_index: int, block_id: str) -> DocumentBlock | None:
+def _build_char_lookup(raw_block: Optional[Dict[str, Any]]) -> Dict[tuple[int, int], List[Dict[str, Any]]]:
+    """Return mapping of (line_idx, span_idx) -> char metadata list."""
+    if not raw_block:
+        return {}
+
+    lookup: Dict[tuple[int, int], List[Dict[str, Any]]] = {}
+    for line_idx, line in enumerate(raw_block.get("lines", [])):
+        for span_idx, span in enumerate(line.get("spans", [])):
+            chars = span.get("chars") or []
+            if chars:
+                lookup[(line_idx, span_idx)] = chars
+    return lookup
+
+
+def _build_text_block(
+    block: Dict[str, Any],
+    raw_block: Optional[Dict[str, Any]],
+    page_index: int,
+    block_id: str,
+) -> DocumentBlock | None:
     lines = block.get("lines", [])
     if not lines:
         return None
 
     spans_meta: List[Dict[str, Any]] = []
+    char_spans_meta: List[Dict[str, Any]] = []
     fragments: List[str] = []
     cursor = 0
+    char_lookup = _build_char_lookup(raw_block)
 
     for line_idx, line in enumerate(lines):
         spans = line.get("spans", [])
-        for span in spans:
+        for span_idx, span in enumerate(spans):
             span_text = span.get("text", "")
             if not span_text:
                 continue
             start = cursor
             cursor += len(span_text)
             span_bbox = span.get("bbox")
+            chars = char_lookup.get((line_idx, span_idx))
+            if chars:
+                char_cursor = start
+                for char in chars:
+                    char_text = char.get("c", "")
+                    if not char_text:
+                        continue
+                    length = len(char_text)
+                    char_bbox = char.get("bbox")
+                    if not char_bbox:
+                        char_cursor += length
+                        continue
+                    char_spans_meta.append(
+                        {
+                            "char": char_text,
+                            "start": char_cursor,
+                            "end": char_cursor + length,
+                            "bbox": _round_bbox(char_bbox),
+                            "line_index": line_idx,
+                        }
+                    )
+                    char_cursor += length
+            elif span_bbox:
+                # Fallback: treat whole span as a single character region.
+                char_spans_meta.append(
+                    {
+                        "char": span_text,
+                        "start": start,
+                        "end": cursor,
+                        "bbox": _round_bbox(span_bbox),
+                        "line_index": line_idx,
+                    }
+                )
             spans_meta.append(
                 {
                     "text": span_text,
@@ -68,6 +122,7 @@ def _build_text_block(block: Dict[str, Any], page_index: int, block_id: str) -> 
         "source": "layout_pdf",
         "page_index": page_index,
         "spans": spans_meta,
+        "char_spans": char_spans_meta,
         "block_number": block.get("number"),
     }
 
@@ -147,13 +202,16 @@ class LayoutPDFParser:
             for page_index in range(doc.page_count):
                 page = doc.load_page(page_index)
                 page_dict = page.get_text("dict") or {}
+                page_raw = page.get_text("rawdict") or {}
                 blocks = page_dict.get("blocks", [])
+                raw_blocks = page_raw.get("blocks", [])
 
                 for block_idx, block in enumerate(blocks):
                     block_type = block.get("type", 0)
                     block_id = f"page{page_index+1}_block{block_idx+1}"
+                    raw_block = raw_blocks[block_idx] if block_idx < len(raw_blocks) else None
                     if block_type == 0:
-                        text_block = _build_text_block(block, page_index, block_id)
+                        text_block = _build_text_block(block, raw_block, page_index, block_id)
                         if text_block:
                             document_blocks.append(text_block)
                             text_block_count += 1
