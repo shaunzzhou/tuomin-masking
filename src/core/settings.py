@@ -29,8 +29,7 @@ class AppSettings(BaseSettings):
     debug_dir: Path = Field(Path("data/debug"), alias="DEBUG_DIR")
 
     confidence_threshold: float = Field(0.8, alias="CONFIDENCE_THRESHOLD")
-    preferred_pdf_processor: str = Field("paddle_ocr", alias="PREFERRED_PDF_PROCESSOR")
-    force_magic_pdf: bool = Field(False, alias="FORCE_MAGIC_PDF")
+    preferred_pdf_processor: str = Field("layout_pdf", alias="PREFERRED_PDF_PROCESSOR")
 
     api_keys: List[str] = Field(default_factory=list, alias="API_KEYS")
 
@@ -64,8 +63,8 @@ class AppSettings(BaseSettings):
     @classmethod
     def _normalise_processor(cls, value: str) -> str:
         normalised = value.lower()
-        if normalised not in {"paddle_ocr", "docling", "magic_pdf"}:
-            return "paddle_ocr"
+        if normalised not in {"layout_pdf", "paddle_ocr", "docling"}:
+            return "layout_pdf"
         return normalised
 
     @field_validator("log_format", mode="after")
@@ -78,16 +77,6 @@ class AppSettings(BaseSettings):
     @classmethod
     def _ensure_path(cls, value: Path) -> Path:
         return value if isinstance(value, Path) else Path(value)
-
-    @field_validator("force_magic_pdf", mode="before")
-    @classmethod
-    def _coerce_bool(cls, value) -> bool:
-        if isinstance(value, bool):
-            return value
-        if value is None:
-            return False
-        return str(value).lower() in {"1", "true", "yes", "on"}
-
 
 @lru_cache(maxsize=1)
 def get_settings() -> AppSettings:

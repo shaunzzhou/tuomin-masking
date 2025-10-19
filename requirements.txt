@@ -16,7 +16,6 @@ Pillow>=10.0.0
 # AI模型和NLP
 modelscope>=1.9.0
 transformers>=4.35.0
-torch>=2.0.0
 addict>=2.4.0
 tqdm>=4.65.0
 datasets>=2.18.0,<3.0.0

@@ -15,6 +15,7 @@ from src.core.metrics import record_mask_request
 from src.core.schemas import MaskedBlock, MaskingRecord, MaskingResult, ParsedDocument
 from src.data_masking.maskers.document_masker import DocumentMasker
 from src.doc_postprocess.core.output_manager import OutputManager
+from src.doc_postprocess.pdf.mask_mapper import apply_mask_regions
 from src.doc_preprocess.core.router import ProcessingRouter
 
 logger = logging.getLogger(__name__)
@@ -210,6 +211,20 @@ class MaskingService:
         _ = masking_options  # reserved for future use
         mask_result = self.document_masker.mask_document(content_list)
 
+        for entity_id, info in mask_result.get("masking_info", {}).items():
+            logger.info(
+                "masker.decided",
+                extra={"payload": {
+                    "entity_id": entity_id,
+                    "type": info.get("entity_type"),
+                    "block": info.get("block_id"),
+                    "original": info.get("original_text"),
+                    "masked": info.get("masked_text"),
+                    "confidence": info.get("confidence"),
+                }},
+            )
+        
+        print(mask_result)  
         if not mask_result.get("success", False):
             raise MaskingServiceError(mask_result.get("message", "脱敏处理失败"))
 
@@ -250,6 +265,8 @@ class MaskingService:
                 original_content=original_block.content,
             )
             masked_blocks.append(masked_block)
+
+        apply_mask_regions(original_blocks, masked_blocks)
 
         for entity_id, entity_info in mask_result.get("masking_info", {}).items():
             record = MaskingRecord(
