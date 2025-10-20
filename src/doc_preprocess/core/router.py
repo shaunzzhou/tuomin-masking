@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import logging
+import os
+import tempfile
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
+
+import fitz  # PyMuPDF
 
 from src.core.settings import AppSettings, get_settings
 from ..pdf.docling import DoclingDocumentParser
@@ -92,7 +96,8 @@ class ProcessingRouter:
         layout_doc: ParsedDocument | None = None
         try:
             layout_doc = await self._process_with_layout_pdf(file_path)
-            if self._layout_doc_has_text(layout_doc):
+            layout_doc = await self._augment_with_image_ocr(layout_doc, file_path)
+            if self._layout_doc_has_text(layout_doc) or self._layout_doc_has_image_text(layout_doc):
                 logger.info("layout_pdf解析结果可用，直接返回")
                 return layout_doc
             logger.info("layout_pdf解析缺少文本，尝试PaddleOCR处理")
@@ -103,12 +108,15 @@ class ProcessingRouter:
         try:
             paddle_doc = await self._try_paddle_ocr(file_path)
             if paddle_doc:
-                return paddle_doc
+                paddle_doc = await self._augment_with_image_ocr(paddle_doc, file_path)
+                if self._layout_doc_has_text(paddle_doc) or self._layout_doc_has_image_text(paddle_doc):
+                    return paddle_doc
         except Exception as exc:  # noqa: BLE001
             logger.warning("PaddleOCR 处理失败，尝试 Docling: %s", exc)
 
         # Finally attempt Docling.
-        return await self._try_docling(file_path)
+        docling_doc = await self._try_docling(file_path)
+        return await self._augment_with_image_ocr(docling_doc, file_path)
 
     async def _try_paddle_ocr(self, file_path: str) -> ParsedDocument | None:
         if not self.paddle_ocr_parser.validate_config():
@@ -143,6 +151,212 @@ class ProcessingRouter:
         logger.info("使用layout_pdf解析器处理PDF文件")
         parsed = self.layout_pdf_parser.parse_document(file_path)
         return parsed
+
+    async def _augment_with_image_ocr(
+        self,
+        parsed_document: ParsedDocument | None,
+        file_path: str,
+    ) -> ParsedDocument | None:
+        if not parsed_document or not parsed_document.document_blocks:
+            return parsed_document
+
+        image_blocks = [
+            block
+            for block in parsed_document.document_blocks
+            if block.processing_type == "image"
+        ]
+        if not image_blocks:
+            return parsed_document
+
+        try:
+            pdf_doc = fitz.open(file_path)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("无法打开PDF以执行图像OCR: %s", exc)
+            return parsed_document
+
+        ocr_cache: Dict[int, Dict[str, Any]] = {}
+
+        try:
+            for block in image_blocks:
+                metadata = block.metadata or {}
+                xref = metadata.get("xref")
+                if xref is None:
+                    logger.debug("图像块缺少 xref，跳过OCR: %s", block.block_id)
+                    continue
+
+                payload = ocr_cache.get(xref)
+                if payload is None:
+                    materialised = self._materialise_pdf_image(pdf_doc, xref)
+                    if not materialised:
+                        ocr_cache[xref] = {}
+                        continue
+
+                    temp_path, image_info = materialised
+                    try:
+                        ocr_result = await self.paddle_ocr_image_parser.parse_image(temp_path)
+                    except Exception as exc:  # noqa: BLE001
+                        logger.warning("图像OCR失败(xref=%s): %s", xref, exc)
+                        ocr_cache[xref] = {}
+                        continue
+                    finally:
+                        if temp_path and os.path.exists(temp_path):
+                            try:
+                                os.unlink(temp_path)
+                            except OSError:
+                                logger.debug("临时OCR图像删除失败: %s", temp_path)
+
+                    text_content, segments, avg_confidence = self._build_image_ocr_payload(ocr_result)
+                    if not text_content.strip():
+                        ocr_cache[xref] = {}
+                        continue
+
+                    payload = {
+                        "text": text_content,
+                        "segments": segments,
+                        "confidence": avg_confidence,
+                        "source": "paddle_ocr_image_api",
+                        "image_info": {
+                            "width": image_info.get("width"),
+                            "height": image_info.get("height"),
+                            "ext": image_info.get("ext"),
+                        },
+                    }
+                    ocr_cache[xref] = payload
+                elif not payload:
+                    continue
+
+                updated_metadata = dict(metadata)
+                updated_metadata["ocr_text"] = payload["text"]
+                updated_metadata["ocr_segments"] = payload["segments"]
+                updated_metadata["ocr_source"] = payload["source"]
+                updated_metadata["ocr_confidence"] = payload["confidence"]
+                updated_metadata.setdefault("image_xref", xref)
+                if payload.get("image_info"):
+                    updated_metadata["ocr_image_size"] = payload["image_info"]
+
+                if "page_index" not in updated_metadata and block.coordinates:
+                    updated_metadata["page_index"] = block.coordinates.get("page")
+
+                block.metadata = updated_metadata
+                block.content = payload["text"]
+                try:
+                    block.confidence = max(float(block.confidence or 0.0), float(payload["confidence"]))
+                except (TypeError, ValueError):
+                    block.confidence = payload["confidence"]
+        finally:
+            pdf_doc.close()
+
+        return parsed_document
+
+    def _materialise_pdf_image(
+        self,
+        pdf_doc: fitz.Document,
+        xref: int,
+    ) -> Tuple[str, Dict[str, Any]] | None:
+        try:
+            image_info = pdf_doc.extract_image(xref)
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("提取PDF图像失败 xref=%s: %s", xref, exc)
+            return None
+
+        image_bytes = image_info.get("image")
+        if not image_bytes:
+            logger.debug("PDF图像提取为空 xref=%s", xref)
+            return None
+
+        suffix = image_info.get("ext", "png")
+        tmp_file = tempfile.NamedTemporaryFile(delete=False, suffix=f".{suffix}")
+        try:
+            tmp_file.write(image_bytes)
+            tmp_file.flush()
+        finally:
+            tmp_file.close()
+
+        return tmp_file.name, image_info
+
+    def _build_image_ocr_payload(
+        self,
+        ocr_result: ParsedDocument | None,
+    ) -> Tuple[str, List[Dict[str, Any]], float]:
+        if not ocr_result or not ocr_result.document_blocks:
+            return "", [], 0.0
+
+        segments: List[Dict[str, Any]] = []
+        text_parts: List[str] = []
+        cursor = 0
+        total_confidence = 0.0
+
+        valid_blocks = [
+            block
+            for block in ocr_result.document_blocks
+            if block.content and block.content.strip()
+        ]
+        if not valid_blocks:
+            return "", [], 0.0
+
+        for index, ocr_block in enumerate(valid_blocks):
+            text = ocr_block.content.strip()
+            start = cursor
+            text_parts.append(text)
+            cursor += len(text)
+
+            bbox = ocr_block.coordinates or {}
+            pixel_bbox = None
+            if isinstance(bbox, dict):
+                try:
+                    x0 = float(bbox.get("x", 0.0))
+                    y0 = float(bbox.get("y", 0.0))
+                    width = float(bbox.get("width", 0.0))
+                    height = float(bbox.get("height", 0.0))
+                    pixel_bbox = [x0, y0, x0 + width, y0 + height]
+                except (TypeError, ValueError):
+                    pixel_bbox = None
+
+            polygon = None
+            metadata = ocr_block.metadata or {}
+            if metadata.get("original_coordinates"):
+                try:
+                    polygon = [
+                        [float(point[0]), float(point[1])]
+                        for point in metadata["original_coordinates"]
+                    ]
+                except (TypeError, ValueError):
+                    polygon = None
+                if polygon and not pixel_bbox:
+                    xs = [point[0] for point in polygon]
+                    ys = [point[1] for point in polygon]
+                    pixel_bbox = [min(xs), min(ys), max(xs), max(ys)]
+
+            segments.append(
+                {
+                    "text": text,
+                    "start": start,
+                    "end": cursor,
+                    "confidence": float(ocr_block.confidence or 0.0),
+                    "pixel_bbox": pixel_bbox,
+                    "polygon": polygon,
+                    "block_id": ocr_block.block_id,
+                }
+            )
+
+            total_confidence += float(ocr_block.confidence or 0.0)
+
+            if index < len(valid_blocks) - 1:
+                text_parts.append("\n")
+                cursor += 1
+
+        full_text = "".join(text_parts)
+        average_confidence = total_confidence / len(valid_blocks) if valid_blocks else 0.0
+        return full_text, segments, average_confidence
+
+    def _layout_doc_has_image_text(self, parsed_document: ParsedDocument | None) -> bool:
+        if not parsed_document or not parsed_document.document_blocks:
+            return False
+        for block in parsed_document.document_blocks:
+            metadata = block.metadata or {}
+            if metadata.get("ocr_segments") and metadata.get("ocr_text"):
+                return True
+        return False
 
     def _layout_doc_has_text(self, parsed_document: ParsedDocument | None) -> bool:
         if not parsed_document or not parsed_document.success:

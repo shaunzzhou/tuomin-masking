@@ -442,10 +442,11 @@ class ImagePostProcessor:
         self.mask_generator = ImageMaskGenerator()
 
     def process_masked_image(self,
-                           source_image_path: str,
-                           mask_items: List[Dict[str, Any]],
-                           output_dir: str,
-                           base_filename: Optional[str] = None) -> Dict[str, Any]:
+                             source_image_path: str,
+                             mask_items: List[Dict[str, Any]],
+                             output_dir: str,
+                             base_filename: Optional[str] = None,
+                             enable_character_level: bool = True) -> Dict[str, Any]:
         """
         处理脱敏图像的完整流程
 
@@ -479,7 +480,8 @@ class ImagePostProcessor:
             mask_result = self.mask_generator.apply_masks_to_image(
                 source_image_path,
                 mask_items,
-                output_files["masked_image"]
+                output_files["masked_image"],
+                enable_character_level=enable_character_level
             )
 
             if not mask_result.get("success", False):
