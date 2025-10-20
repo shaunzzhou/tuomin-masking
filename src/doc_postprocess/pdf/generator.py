@@ -17,6 +17,7 @@ from ..core.base_generator import BaseDocumentGenerator
 from src.core.schemas import MaskingResult
 
 logger = logging.getLogger(__name__)
+logging.getLogger("PIL.PngImagePlugin").setLevel(logging.WARNING)
 
 
 class PDFGenerator(BaseDocumentGenerator):
@@ -104,25 +105,33 @@ class PDFGenerator(BaseDocumentGenerator):
     def _apply_image_masks(self, doc: fitz.Document, image_masks: Dict[int, List[Dict[str, object]]]) -> None:
         for page_index, regions in image_masks.items():
             page = doc.load_page(page_index)
+
+            grouped: Dict[int, List[List[float]]] = {}
             for region in regions:
                 xref = region.get("image_xref")
                 if not xref:
                     logger.debug("图像遮挡缺少 xref，已跳过: %s", region)
                     continue
+                bboxes = region.get("pixel_bboxes") or []
+                if not bboxes:
+                    continue
+                grouped.setdefault(int(xref), []).extend(bboxes)
 
+            for xref, pixel_bboxes in grouped.items():
+                pix: fitz.Pixmap | None = None
                 try:
                     pix = fitz.Pixmap(doc, xref)
-                    if pix.n > 4:
-                        pix = fitz.Pixmap(fitz.csRGB, pix)
                 except Exception as exc:  # noqa: BLE001
                     logger.warning("加载图像失败 xref=%s: %s", xref, exc)
                     continue
 
                 try:
-                    mode = "RGBA" if pix.alpha else "RGB"
-                    image = Image.frombytes(mode, (pix.width, pix.height), pix.samples)
+                    if pix.colorspace is None or pix.n != 3:
+                        pix = fitz.Pixmap(fitz.csRGB, pix)
+                    png_bytes = pix.tobytes("png")
+                    image = Image.open(io.BytesIO(png_bytes)).convert("RGBA")
 
-                    for bbox in region.get("pixel_bboxes", []):
+                    for bbox in pixel_bboxes:
                         left, top, right, bottom = [int(v) for v in bbox]
                         left = max(0, min(left, pix.width))
                         right = max(0, min(right, pix.width))
@@ -130,6 +139,7 @@ class PDFGenerator(BaseDocumentGenerator):
                         bottom = max(0, min(bottom, pix.height))
                         if left >= right or top >= bottom:
                             continue
+
                         crop = image.crop((left, top, right, bottom))
                         small = crop.resize(
                             (max(1, crop.width // 20), max(1, crop.height // 20)),
@@ -142,8 +152,11 @@ class PDFGenerator(BaseDocumentGenerator):
                     image.save(buffer, format="PNG")
                     buffer.seek(0)
                     page.replace_image(xref, stream=buffer.getvalue())
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("图像遮挡失败 xref=%s: %s", xref, exc)
                 finally:
-                    pix = None
+                    if pix:
+                        pix = None
 
     # ------------------------------------------------------------------
     # Fallback rendering

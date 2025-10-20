@@ -361,7 +361,7 @@ class DocumentMasker:
 
     def _process_image_block(self, item: Dict[str, Any], block_id: str) -> tuple:
         """
-        处理图像类型的块：AI识别 → 坐标遮挡
+        处理图像类型的块：OCR → 实体定位 → 像素遮挡
 
         Args:
             item: 文档块
@@ -370,66 +370,188 @@ class DocumentMasker:
         Returns:
             tuple: (masked_item, masking_info)
         """
-        content = item.get('content', '')
-        coordinates = item.get('coordinates', {})
+        metadata = item.get('metadata') or {}
+        content = item.get('content') or metadata.get('ocr_text') or ''
+        ocr_segments = metadata.get('ocr_segments') or []
+        image_size = metadata.get('ocr_image_size') or {}
+        page_index = metadata.get('page_index')
+        image_xref = metadata.get('image_xref') or metadata.get('xref')
 
-        # 对于图像类型，先进行NER识别获取实体和位置
-        # 注意：这里需要扩展data_masker以支持坐标信息
+        if not content and ocr_segments:
+            content = ''.join(
+                segment.get('text', '')
+                + ('\n' if idx < len(ocr_segments) - 1 else '')
+                for idx, segment in enumerate(ocr_segments)
+            )
+
         try:
-            # 使用核心脱敏器识别实体（但不替换文本）
             masked_text, masking_info_list = self.data_masker.mask_text(content)
-
-            if masking_info_list:
-                # 创建脱敏后的内容项
-                masked_item = item.copy()
-                masked_item['content'] = content  # 图像类保持原始OCR文本
-                masked_item['original_content'] = content
-                masked_item['has_sensitive_data'] = True
-
-                # 生成遮挡区域（这里是简化实现，实际需要根据坐标计算）
-                mask_regions = []
-                masking_info = {}
-
-                for entity in masking_info_list:
-                    entity_id = f'entity_{block_id}_{len(masking_info) + 1}'
-
-                    # 简化的遮挡区域计算（实际应根据文本位置和坐标系统计算）
-                    mask_region = {
-                        'x': coordinates.get('x', 0),
-                        'y': coordinates.get('y', 0),
-                        'width': coordinates.get('width', 0),
-                        'height': coordinates.get('height', 0)
-                    }
-
-                    mask_regions.append(mask_region)
-
-                    masking_info[entity_id] = {
-                        'entity_id': entity_id,
-                        'entity_type': entity.get('entity_type', ''),
-                        'original_text': entity.get('original_text', ''),
-                        'masked_text': entity.get('masking_token', ''),
-                        'position': entity.get('position', (0, 0)),
-                        'confidence': entity.get('confidence', 1.0),
-                        'detected_by': entity.get('detected_by', 'unknown'),
-                        'block_id': block_id,
-                        'processing_type': 'image',
-                        'mask_region': mask_region
-                    }
-
-                masked_item['mask_regions'] = mask_regions
-                return masked_item, masking_info
-            else:
-                # 没有发现敏感信息
-                item['has_sensitive_data'] = False
-                item['mask_regions'] = []
-                return item, {}
-
-        except Exception as e:
-            logger.warning(f"图像块处理失败: {str(e)}")
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("图像块脱敏失败(%s): %s", block_id, exc)
             item['has_sensitive_data'] = False
             item['mask_regions'] = []
             return item, {}
+
+        masked_item = item.copy()
+        masked_item['content'] = masked_text
+        masked_item['original_content'] = content
+        masked_item['has_sensitive_data'] = len(masking_info_list) > 0
+        masked_item['mask_regions'] = []
+
+        if not masking_info_list:
+            masked_item['mask_regions'] = []
+            return masked_item, {}
+
+        masking_info: Dict[str, Dict[str, Any]] = {}
+        fallback_bbox = self._build_full_image_bbox(image_size, ocr_segments)
+
+        for index, entity in enumerate(masking_info_list, start=1):
+            entity_id = f'entity_{block_id}_{index}'
+            start_pos, end_pos = entity.get('position', (0, 0))
+            pixel_bboxes = self._map_entity_to_image_bboxes(ocr_segments, start_pos, end_pos)
+
+            if not pixel_bboxes and fallback_bbox:
+                pixel_bboxes = [fallback_bbox]
+
+            mask_region = None
+            if pixel_bboxes:
+                mask_region = {
+                    'type': 'image',
+                    'page': page_index,
+                    'image_xref': image_xref,
+                    'pixel_bboxes': pixel_bboxes,
+                    'replacement': entity.get('masking_token', '***'),
+                }
+                if mask_region['page'] is None:
+                    coordinates = item.get('coordinates') or {}
+                    mask_region['page'] = coordinates.get('page')
+                masked_item['mask_regions'].append(mask_region)
+
+            masking_info[entity_id] = {
+                'entity_id': entity_id,
+                'entity_type': entity.get('entity_type', ''),
+                'original_text': entity.get('original_text', ''),
+                'masked_text': entity.get('masking_token', ''),
+                'position': entity.get('position', (0, 0)),
+                'confidence': entity.get('confidence', 1.0),
+                'detected_by': entity.get('detected_by', 'unknown'),
+                'block_id': block_id,
+                'processing_type': 'image',
+                'mask_region': mask_region,
+            }
+
+        return masked_item, masking_info
     
+
+    def _map_entity_to_image_bboxes(
+        self,
+        segments: List[Dict[str, Any]],
+        start: int,
+        end: int,
+    ) -> List[List[float]]:
+        pixel_bboxes: List[List[float]] = []
+
+        for segment in segments:
+            seg_start = segment.get('start')
+            seg_end = segment.get('end')
+            if seg_start is None or seg_end is None:
+                continue
+            if seg_end <= start or seg_start >= end:
+                continue
+
+            bbox = segment.get('pixel_bbox')
+            if not bbox:
+                continue
+
+            text = segment.get('text', '') or ''
+            total_chars = len(text)
+            if total_chars == 0:
+                continue
+
+            entity_local_start = max(start, seg_start) - seg_start
+            entity_local_end = min(end, seg_end) - seg_start
+            entity_local_start = max(0, min(entity_local_start, total_chars))
+            entity_local_end = max(entity_local_start, min(entity_local_end, total_chars))
+
+            span_length = entity_local_end - entity_local_start
+            if span_length <= 0:
+                continue
+
+            ratio_start, ratio_end = self._compute_relative_ratios(
+                text,
+                entity_local_start,
+                entity_local_end,
+            )
+
+            try:
+                x0, y0, x1, y1 = map(float, bbox)
+            except (TypeError, ValueError):
+                continue
+            new_x0 = x0 + (x1 - x0) * ratio_start
+            new_x1 = x0 + (x1 - x0) * ratio_end
+            if new_x1 <= new_x0:
+                continue
+
+            pixel_bboxes.append([new_x0, y0, new_x1, y1])
+
+        return pixel_bboxes
+
+
+    def _compute_relative_ratios(
+        self,
+        text: str,
+        start_index: int,
+        end_index: int,
+    ) -> Tuple[float, float]:
+        weights = [self._character_width_weight(ch) for ch in text]
+        cumulative: List[float] = [0.0]
+        for weight in weights:
+            cumulative.append(cumulative[-1] + weight)
+
+        total_weight = cumulative[-1]
+        if total_weight <= 0:
+            total_chars = len(text) or 1
+            return start_index / total_chars, end_index / total_chars
+
+        start_ratio = cumulative[min(start_index, len(text))] / total_weight
+        end_ratio = cumulative[min(end_index, len(text))] / total_weight
+        return start_ratio, end_ratio
+
+
+    @staticmethod
+    def _character_width_weight(ch: str) -> float:
+        if not ch:
+            return 1.0
+        if ch.isspace():
+            return 0.2
+        if ord(ch) < 128:
+            return 0.55
+        return 1.0
+
+
+    def _build_full_image_bbox(
+        self,
+        image_size: Dict[str, Any],
+        segments: List[Dict[str, Any]],
+    ) -> Optional[List[float]]:
+        width = image_size.get('width')
+        height = image_size.get('height')
+        if isinstance(width, (int, float)) and isinstance(height, (int, float)):
+            return [0.0, 0.0, float(width), float(height)]
+
+        for segment in segments:
+            bbox = segment.get('pixel_bbox')
+            if bbox:
+                try:
+                    return [
+                        float(bbox[0]),
+                        float(bbox[1]),
+                        float(bbox[2]),
+                        float(bbox[3]),
+                    ]
+                except (TypeError, ValueError):
+                    continue
+        return None
 
 
     def generate_masked_markdown(self, masked_content_list: List[Dict[str, Any]]) -> str:

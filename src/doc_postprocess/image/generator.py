@@ -73,7 +73,7 @@ class ImageGenerator(BaseDocumentGenerator):
                 str(original_image_path),
                 image_masking_items,
                 str(output_dir),
-                base_filename
+                base_filename,
             )
 
             if result.get("success", False):
@@ -262,28 +262,21 @@ class ImageGenerator(BaseDocumentGenerator):
 
     def _prepare_image_masking_data(self, masking_result: MaskingResult) -> list:
         """准备图像遮挡数据"""
-        # 这里需要原始的content_list来获取坐标信息
-        # 但是MaskingResult中没有保存原始的content_list...
-        # 我们需要从masking_result.masked_blocks中恢复坐标信息
-
         print(f"🔄 准备图像遮挡数据...")
 
-        # 从masked_blocks中恢复content_list格式
         original_content_list = []
         for block in masking_result.masked_blocks:
             content_item = {
                 "block_id": block.block_id,
-                "source_type": "image",  # 假设都是图像块
-                "content": block.original_content or ""  # 添加原始文本内容
+                "source_type": "image",
+                "content": block.original_content or ""
             }
 
-            # 如果block有坐标信息，添加进去
             if hasattr(block, 'coordinates') and block.coordinates:
                 content_item["coordinates"] = block.coordinates
 
             original_content_list.append(content_item)
 
-            # 调试信息
             content_preview = (block.original_content or "")[:50]
             if len(content_preview) < len(block.original_content or ""):
                 content_preview += "..."
@@ -291,7 +284,6 @@ class ImageGenerator(BaseDocumentGenerator):
 
         print(f"📄 恢复了 {len(original_content_list)} 个内容项，其中包含文本的: {sum(1 for item in original_content_list if item.get('content'))}")
 
-        # 使用新的转换器
         return self.masking_converter.convert_masking_result_to_image_items(
             masking_result,
             original_content_list

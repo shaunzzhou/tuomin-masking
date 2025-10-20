@@ -177,8 +177,8 @@ def _default_regex_patterns() -> List[RegexPattern]:
             label="amount",
             expression=(
                 r"(?<!\w)(?:¥|￥|\$)\s*\d+"   # symbol + leading digits
-                r"(?:\s*[,，]\s*\d{3})*"       # grouped thousands allowing interspersed whitespace
-                r"(?:\s*[\.．]\s?\d{1,2})?"    # optional decimal part
+                r"(?:\s*[,，\.．]\s*\d{3})*"   # grouped thousands, allowing , . ， ．
+                r"(?:\s*[,，\.．]\s?\d{1,2})?" # optional decimal part
                 r"(?:\s*(?:万|億|亿)?\s*(?:元|块|人民币|美元|RMB|USD|HKD|AUD|CAD|EUR|GBP|JPY))?"
                 r"(?=$|[^0-9A-Za-z_])"
             ),

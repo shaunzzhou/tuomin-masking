@@ -263,6 +263,7 @@ class MaskingService:
                 has_sensitive_data=bool(entities),
                 entities_in_block=block_entities.get(original_block.block_id, []),
                 original_content=original_block.content,
+                mask_regions=masked_content.get("mask_regions", []),
             )
             masked_blocks.append(masked_block)
 
