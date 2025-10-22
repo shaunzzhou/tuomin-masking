@@ -90,10 +90,14 @@ class PDFGenerator(BaseDocumentGenerator):
             page = doc.load_page(page_index)
             image_option = getattr(fitz, "PDF_REDACT_IMAGE_PRESERVE", 0)
             for region in regions:
-                replacement = region.get("replacement") or "***"
+                # replacement = region.get("replacement") or "***"
+                replacement = ""
                 for bbox in region.get("bboxes", []):
                     try:
                         rect = fitz.Rect(bbox)
+                        # padding = 1
+                        # rect = rect + (-padding, -padding, padding, padding)
+                        # rect = rect & page.rect
                     except Exception as exc:  # noqa: BLE001
                         logger.warning("无效的文本遮挡区域%s: %s", bbox, exc)
                         continue

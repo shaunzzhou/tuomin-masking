@@ -1,4 +1,4 @@
-"""Utilities to map masked text back to PDF coordinates."""
+﻿"""Utilities to map masked text back to PDF coordinates."""
 
 from __future__ import annotations
 
@@ -119,34 +119,36 @@ def _collect_char_level_bboxes(
 
     filtered.sort(key=lambda item: (item[0], item[1]))
 
-    combined: List[List[float]] = []
-    current_rect: Optional[List[float]] = None
-    current_line: Optional[int] = None
-    current_range_end: int = -1
+    base_left = min(rect[0] for _, _, _, rect in filtered)
+    base_right = max(rect[2] for _, _, _, rect in filtered)
+    clamp_epsilon = 0.05
+    clamp_left = base_left - clamp_epsilon
+    clamp_right = base_right + clamp_epsilon
 
+    boxes: List[List[float]] = []
     for line_idx, start_idx, end_idx, rect in filtered:
-        if (
-            current_rect is None
-            or current_line != line_idx
-            or start_idx > current_range_end + 1
-        ):
-            if current_rect is not None:
-                combined.append(current_rect)
-            current_rect = rect
-            current_line = line_idx
-            current_range_end = end_idx
-            continue
+        x0, y0, x1, y1 = rect
+        width = max(x1 - x0, 0.05)
+        height = max(y1 - y0, 0.05)
 
-        current_rect[0] = min(current_rect[0], rect[0])
-        current_rect[1] = min(current_rect[1], rect[1])
-        current_rect[2] = max(current_rect[2], rect[2])
-        current_rect[3] = max(current_rect[3], rect[3])
-        current_range_end = max(current_range_end, end_idx)
+        pad_x = min(width * 0.03 + 0.04, 0.2)
+        pad_y = min(height * 0.07 + 0.04, 0.3)
 
-    if current_rect is not None:
-        combined.append(current_rect)
+        local_limit = min(width * 0.1, 0.05)
+        x0_limit = x0 - local_limit
+        x1_limit = x1 + local_limit
 
-    return combined
+        x0_padded = max(x0 - pad_x, x0_limit)
+        y0_padded = y0 - pad_y
+        x1_padded = min(x1 + pad_x, x1_limit)
+        y1_padded = y1 + pad_y
+
+        x0_padded = max(x0_padded, clamp_left)
+        x1_padded = min(x1_padded, clamp_right)
+
+        boxes.append([x0_padded, y0_padded, x1_padded, y1_padded])
+
+    return boxes
 
 def _clip_bbox_to_range(
     bbox: List[float],
@@ -374,3 +376,4 @@ def _log_mask_diagnostics(
                 char.get("bbox"),
                 char.get("char"),
             )
+
