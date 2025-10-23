@@ -101,8 +101,8 @@ class PDFGenerator(BaseDocumentGenerator):
                     except Exception as exc:  # noqa: BLE001
                         logger.warning("无效的文本遮挡区域%s: %s", bbox, exc)
                         continue
-                    annot = page.add_redact_annot(rect, text=replacement, fill=(1, 1, 1))
-                    annot.set_border(width=0)
+                    annot = page.add_redact_annot(rect, text=replacement, fill=(0.8, 0.8, 0.8))
+                    # annot.set_border(width=0)
                     annot.update()
             page.apply_redactions(images=image_option)
 
