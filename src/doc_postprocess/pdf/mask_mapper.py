@@ -33,6 +33,110 @@ class MaskRegion:
         }
 
 
+def _map_table_masks(
+    masked_block: MaskedBlock,
+    source_block: DocumentBlock,
+    page_index: int,
+    original_text: str,
+    masked_text: str,
+) -> None:
+    """Specialised mapping for table blocks using cell metadata."""
+    metadata = source_block.metadata or {}
+    cells: List[Dict[str, Any]] = metadata.get("table_cells") or []
+    cell_map: Dict[str, Dict[str, Any]] = metadata.get("table_cell_map") or {}
+
+    # Build a quick lookup by (start, end) when cell_id not supplied.
+    range_map: Dict[Tuple[int, int], Dict[str, Any]] = {}
+    for cell in cells:
+        start = cell.get("start")
+        end = cell.get("end")
+        if start is not None and end is not None:
+            range_map[(int(start), int(end))] = cell
+
+    table_rows: List[List[Any]] = metadata.get("table_rows") or []
+    masked_rows: List[List[Any]] = []
+    if masked_block.metadata:
+        masked_rows = masked_block.metadata.get("table_rows", [])
+
+    map_position = _build_index_mapper(original_text, masked_text)
+
+    for cell in cells:
+        original = cell.get("text", "") or ""
+        start = int(cell.get("start", -1))
+        end = int(cell.get("end", -1))
+        cell_id = cell.get("cell_id")
+
+        # Determine masked counterpart.
+        masked_value = None
+        row = int(cell.get("row", -1))
+        col = int(cell.get("col", -1))
+        if masked_rows and 0 <= row < len(masked_rows):
+            row_data = masked_rows[row]
+            if isinstance(row_data, list) and 0 <= col < len(row_data):
+                masked_value = row_data[col]
+
+        if masked_value is None and start >= 0 and end >= 0:
+            mapped_start = map_position(start)
+            mapped_end = map_position(end)
+            mapped_start = max(0, min(mapped_start, len(masked_text)))
+            mapped_end = max(mapped_start, min(mapped_end, len(masked_text)))
+            masked_value = masked_text[mapped_start:mapped_end]
+        if masked_value is None:
+            continue
+
+        masked_value = str(masked_value)
+        if masked_value == original:
+            continue
+
+        bbox = cell.get("bbox")
+        if not bbox:
+            # Try lookup via cell_id map.
+            ref = cell_map.get(cell_id) if cell_id else None
+            bbox = ref.get("bbox") if ref else None
+        if not bbox:
+            continue
+
+        masked_block.mask_regions.append(
+            {
+                "type": "text",
+                "page": page_index,
+                "bboxes": [bbox],
+                "original": original,
+                "replacement": masked_value or "***",
+                "cell_id": cell_id,
+                "row": row,
+                "col": col,
+            }
+        )
+
+
+def _build_index_mapper(original: str, masked: str):
+    """Return helper that maps indices in original string to masked string."""
+    matcher = SequenceMatcher(None, original, masked, autojunk=False)
+    opcodes = matcher.get_opcodes()
+
+    def map_position(index: int) -> int:
+        offset = 0
+        for tag, i1, i2, j1, j2 in opcodes:
+            if index < i1:
+                return index + offset
+            if tag == "equal":
+                if index <= i2:
+                    return j1 + (index - i1)
+                delta = (j2 - j1) - (i2 - i1)
+                offset += delta
+            elif tag in {"replace", "delete"}:
+                if index <= i2:
+                    return j2
+                delta = (j2 - j1) - (i2 - i1)
+                offset += delta
+            elif tag == "insert":
+                offset += (j2 - j1)
+        return index + offset
+
+    return map_position
+
+
 def _find_changed_ranges(original: str, masked: str) -> List[Tuple[int, int]]:
     """Return list of (start, end) indices in original text that were replaced."""
     matcher = SequenceMatcher(None, original, masked, autojunk=False)
@@ -251,22 +355,22 @@ def apply_mask_regions(original_blocks: Iterable[DocumentBlock], masked_blocks: 
         if not original_text or original_text == masked_text:
             continue
 
-        spans = []
-        char_spans = None
-        if source.metadata:
-            spans = source.metadata.get("spans", [])
-            char_spans = source.metadata.get("char_spans")
-        if not spans:
-            # No coordinate info; skip mapping but leave masked text intact.
-            continue
-
         page_index = None
         if source.coordinates:
             page_index = source.coordinates.get("page")
         if page_index is None and source.metadata:
             page_index = source.metadata.get("page_index")
         if page_index is None:
-            # Without page index we cannot map back.
+            continue
+
+        metadata = source.metadata or {}
+        if metadata.get("is_table"):
+            _map_table_masks(masked_block, source, page_index, original_text, masked_text)
+            continue
+
+        spans = metadata.get("spans", [])
+        char_spans = metadata.get("char_spans")
+        if not spans:
             continue
 
         for start, end in _find_changed_ranges(original_text, masked_text):
@@ -284,13 +388,14 @@ def apply_mask_regions(original_blocks: Iterable[DocumentBlock], masked_blocks: 
             if not bboxes:
                 continue
             masked_segment = original_text[start:end]
+            replacement_segment = masked_text[start:end] or "***"
             masked_block.mask_regions.append(
                 {
                     "type": "text",
                     "page": page_index,
                     "bboxes": bboxes,
                     "original": masked_segment,
-                    "replacement": masked_text[start : start + len(masked_segment)] or "***",
+                    "replacement": replacement_segment,
                 }
             )
 
