@@ -11,6 +11,14 @@ import fitz  # PyMuPDF
 
 from ...core.schemas import DocumentBlock, ParsedDocument
 
+try:
+    from pymupdf import table as pymupdf_table  # type: ignore[attr-defined]
+
+    HAS_TABLE_SUPPORT = True
+except Exception:  # pragma: no cover - optional dependency
+    pymupdf_table = None
+    HAS_TABLE_SUPPORT = False
+
 logger = logging.getLogger(__name__)
 
 
@@ -31,6 +39,98 @@ def _build_char_lookup(raw_block: Optional[Dict[str, Any]]) -> Dict[tuple[int, i
             if chars:
                 lookup[(line_idx, span_idx)] = chars
     return lookup
+
+
+def _collect_page_chars(raw_blocks: Sequence[Dict[str, Any]] | None) -> List[Dict[str, Any]]:
+    """Collect page-level char entries with bbox for downstream table mapping."""
+    page_chars: List[Dict[str, Any]] = []
+    if not raw_blocks:
+        return page_chars
+
+    for block_idx, raw_block in enumerate(raw_blocks):
+        lines = raw_block.get("lines", []) if raw_block else []
+        for line_idx, line in enumerate(lines):
+            spans = line.get("spans", [])
+            for span_idx, span in enumerate(spans):
+                chars = span.get("chars") or []
+                for char_idx, char in enumerate(chars):
+                    text = char.get("c", "")
+                    bbox = char.get("bbox")
+                    if not text or not bbox:
+                        continue
+                    page_chars.append(
+                        {
+                            "text": str(text),
+                            "bbox": _round_bbox(bbox),
+                            "assigned": False,
+                            "block_index": block_idx,
+                            "line_index": line_idx,
+                            "span_index": span_idx,
+                            "char_index": char_idx,
+                        }
+                    )
+    return page_chars
+
+
+def _extract_table_cell_char_meta(
+    cell_bbox: Optional[List[float]],
+    span_start: int,
+    span_end: int,
+    page_chars: List[Dict[str, Any]] | None,
+) -> List[Dict[str, Any]]:
+    """Return real char bbox list intersecting a table cell."""
+    if not cell_bbox or not page_chars:
+        return []
+
+    cell_rect = fitz.Rect(cell_bbox)
+    if cell_rect.get_area() <= 0:
+        return []
+
+    candidates: List[tuple[Dict[str, Any], fitz.Rect]] = []
+    for entry in page_chars:
+        if entry.get("assigned"):
+            continue
+        bbox = entry.get("bbox")
+        if not bbox:
+            continue
+        char_rect = fitz.Rect(bbox)
+        if not char_rect.intersects(cell_rect):
+            continue
+        overlap = char_rect & cell_rect
+        if overlap.get_area() <= 0:
+            continue
+        base_area = char_rect.get_area()
+        if base_area <= 0:
+            continue
+        if overlap.get_area() / base_area < 0.5:
+            continue
+        candidates.append((entry, char_rect))
+
+    if not candidates:
+        return []
+
+    candidates.sort(key=lambda item: (round(item[1].y0, 3), item[1].x0))
+
+    char_meta: List[Dict[str, Any]] = []
+    cursor = span_start
+    for entry, _rect in candidates:
+        text = entry.get("text", "")
+        if not text:
+            continue
+        length = max(len(text), 1)
+        char_meta.append(
+            {
+                "bbox": entry["bbox"],
+                "original_char": text,
+                "line_index": int(entry.get("line_index", 0)),
+            }
+        )
+        cursor += length
+        entry["assigned"] = True
+        if cursor >= span_end:
+            break
+
+    return char_meta
 
 
 def _build_text_block(
@@ -184,6 +284,131 @@ def _build_image_blocks(page: fitz.Page, page_index: int, base_id: str) -> List[
     return image_blocks
 
 
+def _build_table_block(
+    table: "pymupdf_table.Table",  # type: ignore[name-defined]
+    page_index: int,
+    block_id: str,
+    page_chars: List[Dict[str, Any]] | None,
+) -> DocumentBlock:
+    """Construct DocumentBlock for a PyMuPDF table."""
+    rows = table.rows  # TableRow objects
+    extracted = table.extract() or []
+
+    spans_meta: List[Dict[str, Any]] = []
+    table_cells_meta: List[Dict[str, Any]] = []
+    table_cell_map: Dict[str, Dict[str, Any]] = {}
+    content_parts: List[str] = []
+    cursor = 0
+
+    for row_index, row in enumerate(rows):
+        row_texts = extracted[row_index] if row_index < len(extracted) else []
+        row_builder: List[str] = []
+        for col_index, cell in enumerate(row.cells):
+            text = ""
+            if col_index < len(row_texts) and row_texts[col_index] is not None:
+                text = str(row_texts[col_index])
+
+            span_start = cursor
+            span_end = span_start + len(text)
+            cell_id = f"{block_id}_r{row_index}_c{col_index}"
+
+            bbox_list: Optional[List[float]] = None
+            if cell is not None:
+                bbox_list = _round_bbox(cell)
+                spans_meta.append(
+                    {
+                        "text": text,
+                        "start": span_start,
+                        "end": span_end,
+                        "bbox": bbox_list,
+                        "row_index": row_index,
+                        "col_index": col_index,
+                        "cell_id": cell_id,
+                    }
+                )
+            cell_info = {
+                "row": row_index,
+                "col": col_index,
+                "bbox": bbox_list,
+                "text": text,
+                "start": span_start,
+                "end": span_end,
+                "cell_id": cell_id,
+            }
+            if text and bbox_list:
+                char_meta = _extract_table_cell_char_meta(bbox_list, span_start, span_end, page_chars)
+                if not char_meta:
+                    x0, y0, x1, y1 = map(float, bbox_list)
+                    width = max(x1 - x0, 1.0)
+                    advance = width / max(len(text), 1)
+                    cur = x0
+                    pad = advance * 0.1
+                    char_meta = []
+                    for ch in text:
+                        left = cur + pad
+                        right = cur + advance - pad
+                        char_box = [max(left, x0), y0, min(right, x1), y1]
+                        char_meta.append({"bbox": char_box, "original_char": ch, "line_index": 0})
+                        cur += advance
+                if char_meta:
+                    cell_info["char_meta"] = char_meta
+            table_cells_meta.append(cell_info)
+            table_cell_map[cell_id] = cell_info
+
+            row_builder.append(text)
+            cursor = span_end
+
+            if col_index < len(row.cells) - 1:
+                row_builder.append(" | ")
+                cursor += 3
+
+        content_parts.append("".join(row_builder))
+        if row_index < len(rows) - 1:
+            content_parts.append("\n")
+            cursor += 1
+
+    content = "".join(content_parts)
+    coordinates = {
+        "page": page_index,
+        "bbox": _round_bbox(table.bbox),
+    }
+
+    header = table.header
+    metadata: Dict[str, Any] = {
+        "source": "layout_pdf",
+        "page_index": page_index,
+        "is_table": True,
+        "spans": spans_meta,
+        "char_spans": [],
+        "table_bbox": _round_bbox(table.bbox),
+        "table_cells": table_cells_meta,
+        "table_cell_map": table_cell_map,
+        "table_rows": extracted,
+    }
+    if header:
+        metadata["table_header"] = list(header.names)
+        metadata["table_header_bbox"] = _round_bbox(header.bbox)
+        metadata["table_header_external"] = header.external
+        metadata["table_header_cells"] = [
+            {
+                "bbox": _round_bbox(cell),
+                "name": name,
+            }
+            for cell, name in zip(header.cells, header.names)
+        ]
+
+    return DocumentBlock(
+        block_id=block_id,
+        block_type="table",
+        processing_type="text",
+        content=content,
+        level=0,
+        coordinates=coordinates,
+        confidence=1.0,
+        metadata=metadata,
+    )
+
+
 class LayoutPDFParser:
     """Parse PDFs using PyMuPDF and emit block metadata required for masking."""
 
@@ -205,32 +430,76 @@ class LayoutPDFParser:
                 page_raw = page.get_text("rawdict") or {}
                 blocks = page_dict.get("blocks", [])
                 raw_blocks = page_raw.get("blocks", [])
+                page_items: List[tuple[float, float, DocumentBlock]] = []
+                table_rects: List[fitz.Rect] = []
+                page_chars: List[Dict[str, Any]] | None = None
+
+                if HAS_TABLE_SUPPORT:
+                    try:
+                        table_finder = pymupdf_table.find_tables(page)  # type: ignore[union-attr]
+                        tables = list(getattr(table_finder, "tables", []))
+                    except Exception as exc:  # pragma: no cover - PyMuPDF table issues
+                        logger.debug("Table detection failed on page %s: %s", page_index + 1, exc)
+                        tables = []
+                    if tables:
+                        page_chars = _collect_page_chars(raw_blocks)
+                    for table_idx, table_obj in enumerate(tables):
+                        block_id = f"page{page_index+1}_table{table_idx+1}"
+                        try:
+                            table_block = _build_table_block(table_obj, page_index, block_id, page_chars)
+                        except Exception as exc:  # pragma: no cover - defensive
+                            logger.debug("Failed building table block %s: %s", block_id, exc)
+                            continue
+                        bbox = table_block.coordinates.get("bbox") if table_block.coordinates else None
+                        rect = fitz.Rect(bbox) if bbox else None
+                        if rect:
+                            table_rects.append(rect)
+                            top, left = rect.y0, rect.x0
+                        else:  # pragma: no cover - unlikely
+                            top, left = 0.0, 0.0
+                        page_items.append((top, left, table_block))
+                        text_block_count += 1
+
+                def _overlaps_table(rect: Optional[fitz.Rect]) -> bool:
+                    if not rect or not table_rects:
+                        return False
+                    for table_rect in table_rects:
+                        if rect.intersects(table_rect):
+                            return True
+                    return False
 
                 for block_idx, block in enumerate(blocks):
                     block_type = block.get("type", 0)
                     block_id = f"page{page_index+1}_block{block_idx+1}"
                     raw_block = raw_blocks[block_idx] if block_idx < len(raw_blocks) else None
                     if block_type == 0:
+                        bbox = block.get("bbox")
+                        rect = fitz.Rect(bbox) if bbox else None
+                        if _overlaps_table(rect):
+                            continue
                         text_block = _build_text_block(block, raw_block, page_index, block_id)
                         if text_block:
-                            document_blocks.append(text_block)
+                            block_bbox = text_block.coordinates.get("bbox") if text_block.coordinates else None
+                            block_rect = fitz.Rect(block_bbox) if block_bbox else rect
+                            top = block_rect.y0 if block_rect else 0.0
+                            left = block_rect.x0 if block_rect else 0.0
+                            page_items.append((top, left, text_block))
                             text_block_count += 1
                     elif block_type == 1:
                         # Image blocks will be collected separately to ensure consistent metadata.
                         continue
 
                 # Collect image placements regardless of text availability.
-                document_blocks.extend(
-                    _build_image_blocks(page, page_index, f"page{page_index+1}")
-                )
+                image_blocks = _build_image_blocks(page, page_index, f"page{page_index+1}")
+                for image_block in image_blocks:
+                    bbox = image_block.coordinates.get("bbox") if image_block.coordinates else None
+                    rect = fitz.Rect(bbox) if bbox else None
+                    top = rect.y0 if rect else 0.0
+                    left = rect.x0 if rect else 0.0
+                    page_items.append((top, left, image_block))
 
                 # Fallback: if a page produced no text blocks, keep plain text for compatibility.
-                if not any(
-                    block.processing_type == "text"
-                    and block.coordinates
-                    and block.coordinates.get("page") == page_index
-                    for block in document_blocks
-                ):
+                if not any(item[2].processing_type == "text" for item in page_items):
                     plain_text = page.get_text().strip()
                     if plain_text:
                         block_id = f"page{page_index+1}_fallback"
@@ -239,18 +508,20 @@ class LayoutPDFParser:
                             "source": "layout_pdf_fallback",
                             "page_index": page_index,
                         }
-                        document_blocks.append(
-                            DocumentBlock(
-                                block_id=block_id,
-                                block_type="paragraph",
-                                processing_type="text",
-                                content=plain_text,
-                                level=0,
-                                coordinates=coordinates,
-                                confidence=0.6,
-                                metadata=metadata,
-                            )
+                        fallback_block = DocumentBlock(
+                            block_id=block_id,
+                            block_type="paragraph",
+                            processing_type="text",
+                            content=plain_text,
+                            level=0,
+                            coordinates=coordinates,
+                            confidence=0.6,
+                            metadata=metadata,
                         )
+                        page_items.append((0.0, 0.0, fallback_block))
+
+                page_items.sort(key=lambda item: (item[0], item[1], item[2].block_id))
+                document_blocks.extend(block for _, _, block in page_items)
 
         finally:
             doc.close()
