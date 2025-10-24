@@ -9,6 +9,8 @@ import json
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Tuple
 
+import fitz  # PyMuPDF
+
 from ...core.schemas import DocumentBlock, MaskedBlock
 
 logger = logging.getLogger(__name__)
@@ -53,11 +55,6 @@ def _map_table_masks(
         if start is not None and end is not None:
             range_map[(int(start), int(end))] = cell
 
-    table_rows: List[List[Any]] = metadata.get("table_rows") or []
-    masked_rows: List[List[Any]] = []
-    if masked_block.metadata:
-        masked_rows = masked_block.metadata.get("table_rows", [])
-
     map_position = _build_index_mapper(original_text, masked_text)
 
     for cell in cells:
@@ -70,10 +67,6 @@ def _map_table_masks(
         masked_value = None
         row = int(cell.get("row", -1))
         col = int(cell.get("col", -1))
-        if masked_rows and 0 <= row < len(masked_rows):
-            row_data = masked_rows[row]
-            if isinstance(row_data, list) and 0 <= col < len(row_data):
-                masked_value = row_data[col]
 
         if masked_value is None and start >= 0 and end >= 0:
             mapped_start = map_position(start)
@@ -85,27 +78,74 @@ def _map_table_masks(
             continue
 
         masked_value = str(masked_value)
+        if masked_value and set(masked_value) == {"*"} and len(masked_value) < len(original):
+            masked_value = masked_value[0] * len(original)
         if masked_value == original:
             continue
 
         bbox = cell.get("bbox")
         if not bbox:
-            # Try lookup via cell_id map.
-            ref = cell_map.get(cell_id) if cell_id else None
-            bbox = ref.get("bbox") if ref else None
-        if not bbox:
             continue
+
+        font_name, font_size = _pick_span_font(metadata.get("spans", []), start, end)
+        if not font_size and bbox:
+            rect_height = bbox[3] - bbox[1]
+            font_size = max(rect_height * 0.6, 6.0)
+
+        stored_char_meta = cell.get("char_meta") or []
+        char_meta: List[Dict[str, object]] = []
+        line_boxes: List[List[float]] = []
+
+        if stored_char_meta:
+            line_rects: Dict[int, fitz.Rect] = {}
+            for meta in stored_char_meta:
+                bbox_meta = meta.get("bbox")
+                original_char = meta.get("original_char") or meta.get("char")
+                if not bbox_meta or not original_char:
+                    continue
+                rect = fitz.Rect(bbox_meta)
+                line_idx = int(meta.get("line_index", 0))
+                if line_idx in line_rects:
+                    line_rects[line_idx] = line_rects[line_idx] | rect
+                else:
+                    line_rects[line_idx] = fitz.Rect(rect)
+            if line_rects:
+                cell_rect = fitz.Rect(bbox)
+                for _line_idx, rect in sorted(line_rects.items(), key=lambda item: item[0]):
+                    pad_x = min(rect.width * 0.04 + 0.2, 1.5)
+                    pad_y = min(rect.height * 0.06 + 0.2, 1.2)
+                    expanded = fitz.Rect(
+                        rect.x0 - pad_x,
+                        rect.y0 - pad_y,
+                        rect.x1 + pad_x,
+                        rect.y1 + pad_y,
+                    )
+                    expanded = expanded & cell_rect
+                    if expanded.width <= 0 or expanded.height <= 0:
+                        continue
+                    line_boxes.append([expanded.x0, expanded.y0, expanded.x1, expanded.y1])
+        if not line_boxes:
+            line_boxes = [bbox]
+
+        if masked_value:
+            masked_chars = list(masked_value)
+        else:
+            masked_chars = ["*"] * len(original or "*")
 
         masked_block.mask_regions.append(
             {
                 "type": "text",
                 "page": page_index,
-                "bboxes": [bbox],
+                "bboxes": line_boxes,
                 "original": original,
-                "replacement": masked_value or "***",
+                "replacement": "".join(masked_chars) or "***",
                 "cell_id": cell_id,
                 "row": row,
                 "col": col,
+                "font_name": font_name,
+                "font_size": font_size,
+                "char_meta": char_meta,
+                "char_meta_raw": stored_char_meta,
             }
         )
 
@@ -223,13 +263,11 @@ def _collect_char_level_bboxes(
 
     filtered.sort(key=lambda item: (item[0], item[1]))
 
-    base_left = min(rect[0] for _, _, _, rect in filtered)
-    base_right = max(rect[2] for _, _, _, rect in filtered)
-    clamp_epsilon = 0.05
-    clamp_left = base_left - clamp_epsilon
-    clamp_right = base_right + clamp_epsilon
+    clamp_left = min(rect[0] for _, _, _, rect in filtered) - 0.05
+    clamp_right = max(rect[2] for _, _, _, rect in filtered) + 0.05
 
-    boxes: List[List[float]] = []
+    line_rects: Dict[int, List[fitz.Rect]] = {}
+
     for line_idx, start_idx, end_idx, rect in filtered:
         x0, y0, x1, y1 = rect
         width = max(x1 - x0, 0.05)
@@ -250,9 +288,46 @@ def _collect_char_level_bboxes(
         x0_padded = max(x0_padded, clamp_left)
         x1_padded = min(x1_padded, clamp_right)
 
-        boxes.append([x0_padded, y0_padded, x1_padded, y1_padded])
+        line_rects.setdefault(line_idx, []).append(
+            fitz.Rect(x0_padded, y0_padded, x1_padded, y1_padded)
+        )
 
-    return boxes
+    merged_boxes: List[List[float]] = []
+    gap = 0.8
+    for _, rects in sorted(line_rects.items()):
+        rects.sort(key=lambda r: r.x0)
+        if not rects:
+            continue
+        current = fitz.Rect(rects[0])
+        for rect in rects[1:]:
+            if rect.x0 <= current.x1 + gap:
+                current = current | rect
+            else:
+                merged_boxes.append([current.x0, current.y0, current.x1, current.y1])
+                current = fitz.Rect(rect)
+        merged_boxes.append([current.x0, current.y0, current.x1, current.y1])
+
+    return merged_boxes
+
+
+def _pick_span_font(
+    spans: Iterable[Dict[str, object]], start: int, end: int
+) -> Tuple[Optional[str], Optional[float]]:
+    best_span: Optional[Dict[str, object]] = None
+    best_overlap = 0
+    for span in spans:
+        span_start = span.get("start")
+        span_end = span.get("end")
+        if span_start is None or span_end is None:
+            continue
+        overlap = min(span_end, end) - max(span_start, start)
+        if overlap <= 0 or overlap < best_overlap:
+            continue
+        best_span = span
+        best_overlap = overlap
+    if best_span:
+        return best_span.get("font"), best_span.get("size")
+    return None, None
 
 def _clip_bbox_to_range(
     bbox: List[float],
@@ -355,6 +430,8 @@ def apply_mask_regions(original_blocks: Iterable[DocumentBlock], masked_blocks: 
         if not original_text or original_text == masked_text:
             continue
 
+        index_mapper = _build_index_mapper(original_text, masked_text)
+
         page_index = None
         if source.coordinates:
             page_index = source.coordinates.get("page")
@@ -387,15 +464,27 @@ def apply_mask_regions(original_blocks: Iterable[DocumentBlock], masked_blocks: 
             )
             if not bboxes:
                 continue
-            masked_segment = original_text[start:end]
-            replacement_segment = masked_text[start:end] or "***"
+            original_segment = original_text[start:end]
+            mapped_start = index_mapper(start)
+            mapped_end = index_mapper(end)
+            mapped_start = max(0, min(mapped_start, len(masked_text)))
+            mapped_end = max(mapped_start, min(mapped_end, len(masked_text)))
+            replacement_segment = masked_text[mapped_start:mapped_end] or "***"
+            if replacement_segment and set(replacement_segment) == {"*"} and len(replacement_segment) < len(original_segment):
+                replacement_segment = replacement_segment[0] * len(original_segment)
+            font_name, font_size = _pick_span_font(spans, start, end)
+            if not font_size and bboxes:
+                height = bboxes[0][3] - bboxes[0][1]
+                font_size = max(height * 0.6, 6.0)
             masked_block.mask_regions.append(
                 {
                     "type": "text",
                     "page": page_index,
                     "bboxes": bboxes,
-                    "original": masked_segment,
+                    "original": original_segment,
                     "replacement": replacement_segment,
+                    "font_name": font_name,
+                    "font_size": font_size,
                 }
             )
 
@@ -481,4 +570,3 @@ def _log_mask_diagnostics(
                 char.get("bbox"),
                 char.get("char"),
             )
-

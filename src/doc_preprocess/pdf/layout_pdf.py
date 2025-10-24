@@ -41,6 +41,98 @@ def _build_char_lookup(raw_block: Optional[Dict[str, Any]]) -> Dict[tuple[int, i
     return lookup
 
 
+def _collect_page_chars(raw_blocks: Sequence[Dict[str, Any]] | None) -> List[Dict[str, Any]]:
+    """Collect page-level char entries with bbox for downstream table mapping."""
+    page_chars: List[Dict[str, Any]] = []
+    if not raw_blocks:
+        return page_chars
+
+    for block_idx, raw_block in enumerate(raw_blocks):
+        lines = raw_block.get("lines", []) if raw_block else []
+        for line_idx, line in enumerate(lines):
+            spans = line.get("spans", [])
+            for span_idx, span in enumerate(spans):
+                chars = span.get("chars") or []
+                for char_idx, char in enumerate(chars):
+                    text = char.get("c", "")
+                    bbox = char.get("bbox")
+                    if not text or not bbox:
+                        continue
+                    page_chars.append(
+                        {
+                            "text": str(text),
+                            "bbox": _round_bbox(bbox),
+                            "assigned": False,
+                            "block_index": block_idx,
+                            "line_index": line_idx,
+                            "span_index": span_idx,
+                            "char_index": char_idx,
+                        }
+                    )
+    return page_chars
+
+
+def _extract_table_cell_char_meta(
+    cell_bbox: Optional[List[float]],
+    span_start: int,
+    span_end: int,
+    page_chars: List[Dict[str, Any]] | None,
+) -> List[Dict[str, Any]]:
+    """Return real char bbox list intersecting a table cell."""
+    if not cell_bbox or not page_chars:
+        return []
+
+    cell_rect = fitz.Rect(cell_bbox)
+    if cell_rect.get_area() <= 0:
+        return []
+
+    candidates: List[tuple[Dict[str, Any], fitz.Rect]] = []
+    for entry in page_chars:
+        if entry.get("assigned"):
+            continue
+        bbox = entry.get("bbox")
+        if not bbox:
+            continue
+        char_rect = fitz.Rect(bbox)
+        if not char_rect.intersects(cell_rect):
+            continue
+        overlap = char_rect & cell_rect
+        if overlap.get_area() <= 0:
+            continue
+        base_area = char_rect.get_area()
+        if base_area <= 0:
+            continue
+        if overlap.get_area() / base_area < 0.5:
+            continue
+        candidates.append((entry, char_rect))
+
+    if not candidates:
+        return []
+
+    candidates.sort(key=lambda item: (round(item[1].y0, 3), item[1].x0))
+
+    char_meta: List[Dict[str, Any]] = []
+    cursor = span_start
+    for entry, _rect in candidates:
+        text = entry.get("text", "")
+        if not text:
+            continue
+        length = max(len(text), 1)
+        char_meta.append(
+            {
+                "bbox": entry["bbox"],
+                "original_char": text,
+                "line_index": int(entry.get("line_index", 0)),
+            }
+        )
+        cursor += length
+        entry["assigned"] = True
+        if cursor >= span_end:
+            break
+
+    return char_meta
+
+
 def _build_text_block(
     block: Dict[str, Any],
     raw_block: Optional[Dict[str, Any]],
@@ -196,6 +288,7 @@ def _build_table_block(
     table: "pymupdf_table.Table",  # type: ignore[name-defined]
     page_index: int,
     block_id: str,
+    page_chars: List[Dict[str, Any]] | None,
 ) -> DocumentBlock:
     """Construct DocumentBlock for a PyMuPDF table."""
     rows = table.rows  # TableRow objects
@@ -242,6 +335,23 @@ def _build_table_block(
                 "end": span_end,
                 "cell_id": cell_id,
             }
+            if text and bbox_list:
+                char_meta = _extract_table_cell_char_meta(bbox_list, span_start, span_end, page_chars)
+                if not char_meta:
+                    x0, y0, x1, y1 = map(float, bbox_list)
+                    width = max(x1 - x0, 1.0)
+                    advance = width / max(len(text), 1)
+                    cur = x0
+                    pad = advance * 0.1
+                    char_meta = []
+                    for ch in text:
+                        left = cur + pad
+                        right = cur + advance - pad
+                        char_box = [max(left, x0), y0, min(right, x1), y1]
+                        char_meta.append({"bbox": char_box, "original_char": ch, "line_index": 0})
+                        cur += advance
+                if char_meta:
+                    cell_info["char_meta"] = char_meta
             table_cells_meta.append(cell_info)
             table_cell_map[cell_id] = cell_info
 
@@ -322,6 +432,7 @@ class LayoutPDFParser:
                 raw_blocks = page_raw.get("blocks", [])
                 page_items: List[tuple[float, float, DocumentBlock]] = []
                 table_rects: List[fitz.Rect] = []
+                page_chars: List[Dict[str, Any]] | None = None
 
                 if HAS_TABLE_SUPPORT:
                     try:
@@ -330,10 +441,12 @@ class LayoutPDFParser:
                     except Exception as exc:  # pragma: no cover - PyMuPDF table issues
                         logger.debug("Table detection failed on page %s: %s", page_index + 1, exc)
                         tables = []
+                    if tables:
+                        page_chars = _collect_page_chars(raw_blocks)
                     for table_idx, table_obj in enumerate(tables):
                         block_id = f"page{page_index+1}_table{table_idx+1}"
                         try:
-                            table_block = _build_table_block(table_obj, page_index, block_id)
+                            table_block = _build_table_block(table_obj, page_index, block_id, page_chars)
                         except Exception as exc:  # pragma: no cover - defensive
                             logger.debug("Failed building table block %s: %s", block_id, exc)
                             continue
