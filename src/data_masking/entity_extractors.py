@@ -59,6 +59,7 @@ LABEL_OPTIONS = [
     "position",
     "relationship",
     "other",
+    "url",
 ]
 
 ADDRESS_TRIM_KEYWORDS: Tuple[str, ...] = (
@@ -131,6 +132,17 @@ def _default_regex_patterns() -> List[RegexPattern]:
             label="email",
             expression=r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[A-Za-z]{2,}",
             description="Email addresses",
+        ),
+        RegexPattern(
+            label="url",
+            expression=(
+                r"((?:(?:https?|ftp)://|www\.)"
+                r"[A-Za-z0-9][A-Za-z0-9\-._~:/?#@!$&'()*+,=%]*"
+                r"[A-Za-z0-9/#])"
+            ),
+            group=1,
+            description="URLs with protocol or www prefix",
+            flags=re.IGNORECASE,
         ),
         RegexPattern(
             label="ipv4",
@@ -217,6 +229,28 @@ def _default_regex_patterns() -> List[RegexPattern]:
             group=1,
             description="Person names with keyword",
         ),
+        RegexPattern(
+            label="person_name",
+            expression=(
+                r"(?<![\w-])"
+                r"(?:Mr\.|Mrs\.|Ms\.|Mx\.|Dr\.|Prof\.|Sir|Madam)\s+"
+                r"([A-Z][a-z]*(?:[-'][A-Za-z]+)*(?:\s+[A-Z][a-z]*(?:[-'][A-Za-z]+)*){0,3})"
+                r"(?![\w-])"
+            ),
+            group=1,
+            description="Honorific followed by Western name",
+        ),
+        RegexPattern(
+            label="person_name",
+            expression=(
+                r"(?<![\w-])"
+                r"([A-Z][a-z]*(?:[-'][A-Za-z]+)*(?:\s+[A-Z][a-z]*(?:[-'][A-Za-z]+)*){1,3})"
+                r"(?:\s+(?:Jr\.|Sr\.|II|III|IV|V))?"
+                r"(?!\s+(?:Limited|Ltd|Inc|Corp|Corporation|Company|Group|Holding|Holdings|University|College|Hospital|Bank|Committee|Report|Summary|Agreement|Contract)\b)"
+            ),
+            group=1,
+            description="Standalone Western-style personal names",
+        ),
     ]
 
 
@@ -254,7 +288,7 @@ class RegexEntityExtractor:
             try:
                 for match in compiled.finditer(text):
                     try:
-                        entity_text = match.group(pattern_cfg.group)
+                        raw_text = match.group(pattern_cfg.group)
                         start = match.start(pattern_cfg.group)
                         end = match.end(pattern_cfg.group)
                     except IndexError:
@@ -263,11 +297,16 @@ class RegexEntityExtractor:
                         )
                         continue
 
-                    if not entity_text:
+                    if not raw_text:
                         continue
 
-                    entity_text = entity_text.strip()
-                    if not entity_text:
+                    left_trim = len(raw_text) - len(raw_text.lstrip())
+                    right_trim = len(raw_text) - len(raw_text.rstrip())
+                    entity_text = raw_text.strip()
+                    start += left_trim
+                    end -= right_trim
+
+                    if not entity_text or end <= start:
                         continue
 
                     if pattern_cfg.label == "address":
@@ -277,6 +316,16 @@ class RegexEntityExtractor:
                                 entity_text = entity_text[:idx].rstrip()
                                 break
                         entity_text = entity_text.rstrip("，。,；;")
+                    elif pattern_cfg.label == "url":
+                        entity_text, trimmed_chars = self._normalise_url(entity_text)
+                        if not entity_text:
+                            continue
+                        end -= trimmed_chars
+                        if end <= start:
+                            continue
+                    elif pattern_cfg.label == "person_name":
+                        if not self._looks_like_person_name(entity_text):
+                            continue
 
                     key = (start, end, entity_text)
                     print(
@@ -304,6 +353,101 @@ class RegexEntityExtractor:
         logger.debug("Regex extractor found %d entities", len(entities))
         return entities
 
+    def _normalise_url(self, value: str) -> Tuple[str, int]:
+        """
+        Trim trailing punctuation commonly attached to URLs in prose.
+
+        Returns:
+            A tuple of (cleaned_url, trimmed_chars_from_end).
+        """
+        if not value:
+            return "", 0
+
+        cleaned = value.rstrip(").,;:!?\"'>")
+        trimmed = len(value) - len(cleaned)
+        return cleaned, trimmed
+
+    def _looks_like_person_name(self, value: str) -> bool:
+        if not value:
+            return False
+
+        value = value.strip()
+        if not value:
+            return False
+
+        # Chinese names consisting of 2-4 characters
+        if re.fullmatch(r"[\u4e00-\u9fa5]{2,4}", value):
+            return True
+
+        suffixes = {"Jr", "Jr.", "Sr", "Sr.", "II", "III", "IV", "V"}
+        tokens = [token for token in re.split(r"\s+", value) if token]
+        if not tokens:
+            return False
+
+        cleaned_tokens: List[str] = []
+        for token in tokens:
+            candidate = token.strip(",.;:()[]{}<>\"'")
+            if not candidate:
+                continue
+            if candidate in suffixes:
+                continue
+            cleaned_tokens.append(candidate)
+
+        if len(cleaned_tokens) < 2 or len(cleaned_tokens) > 4:
+            return False
+
+        stopwords = {
+            "annual",
+            "report",
+            "summary",
+            "statement",
+            "balance",
+            "sheet",
+            "income",
+            "project",
+            "plan",
+            "company",
+            "limited",
+            "ltd",
+            "inc",
+            "corp",
+            "corporation",
+            "group",
+            "holding",
+            "holdings",
+            "meeting",
+            "minutes",
+            "committee",
+            "agreement",
+            "contract",
+            "policy",
+            "schedule",
+            "agenda",
+            "department",
+            "university",
+            "college",
+            "hospital",
+            "bank",
+            "branch",
+            "headquarters",
+            "office",
+        }
+
+        if any(token.lower() in stopwords for token in cleaned_tokens):
+            return False
+
+        has_alpha_component = False
+        for token in cleaned_tokens:
+            if re.fullmatch(r"[A-Z][a-z]*(?:[-'][A-Za-z]+)*", token):
+                if len(token) > 1:
+                    has_alpha_component = True
+                continue
+            if re.fullmatch(r"[A-Z]\.", token):
+                continue
+            return False
+
+        return has_alpha_component
+
 
 # ---------------------------------------------------------------------------
 # LLM extraction
@@ -322,32 +466,36 @@ LABEL_OPTIONS = [
     "position",
     "relationship",
     "other",
+    "url",
 ]
 
-DEFAULT_PROMPT_TEMPLATE = (
-    "你是一名数据脱敏助手。请阅读下面的文本，识别所有可能涉及个人、机构、账号、联系方式、证件号码、"
-    "地址或金额的敏感信息。\n"
-    "输出要求：\n"
-    "1. 仅返回纯 JSON 数组（不要包含 Markdown 代码块或额外文字）。\n"
-    "2. 数组中的每个对象必须包含字段 \"text\" 和 \"label\"：\n"
-    "   - \"text\" 只填写敏感字段的取值本身，不包含字段名称、前后缀或括号内容；\n"
-    "   - 若同一段落中有多条敏感值，请分别输出多条记录；\n"
-    "   - \"label\" 必须取自 {label_options}，无法确定时使用 \"other\"。\n"
-    "3. 如果没有敏感信息，请返回 []。\n"
-    "4. 请忽略仅用于编号或序号的数字或符号（例如 “1.”、“2)”、“（三）” 等），除非该数字本身构成敏感取值（如账号、证件号、金额等）。\n"
-    "5. 以下类型信息均属于敏感信息，出现时必须标注：\n"
-    "   - 个人身份信息(PII)：身份证/护照/户口/社保/手机号/住址/邮箱/银行卡号、亲属或紧急联系人信息等；\n"
-    "   - 公司敏感商业秘密：未公开的财务报表、盈利/亏损、预算、融资或并购计划、产品路线图、营销/定价策略、客户与供应商详情、内部会议纪要等；\n"
-    "   - 账号与凭证信息：任何系统/服务的账号、密码、双因素验证密钥、访问令牌(Token)、API Key、助记词、Keystore 文件、钱包地址及私钥等；\n"
-    "   - 源代码与安全配置：未公开的源代码、系统架构/接口设计、防火墙或访问控制策略、运维日志、安全漏洞细节等；\n"
-    "   - 法律合规材料：未公开的合同、诉讼/仲裁信息、合规稽核内容、知识产权申请细节、监管沟通记录等；\n"
-    "   - 人力资源与管理信息：员工档案、薪酬福利、绩效评价、招聘录用/离职记录、培训发展计划、继任或重组方案、重大人事任命等；\n"
-    "   - 财务与风控信息：资金流水、账户余额、税务申报、融资计划、风险模型、交易策略、持仓/头寸、链上大额转账、危机或应急预案等。\n"
-    "示例：文本 “2. 房屋结构：钢筋混凝土结构” 不包含敏感值，应返回 []。\n"
-    "示例：文本 “客户姓名：张三，电话：13800000000” 应输出类似 [{{\"text\": \"张三\", \"label\": \"person_name\"}}, {{\"text\": \"13800000000\", \"label\": \"phone_number\"}}]。\n"
-    "段落编号: {segment_id}\n"
-    "文本内容:\n{text}\n"
-)
+DEFAULT_PROMPT_TEMPLATE = """You are a data masking assistant. Given the text segment below, identify every span that contains sensitive personal or organisational information.
+Return the results as a compact JSON array. Each element must be an object with the keys "text" and "label". The "label" must be chosen from: {label_options}. Use "other" only when nothing else fits.
+
+Output requirements:
+- Return valid JSON only. No explanations, markdown or code fences.
+- Preserve the exact text span (do not normalise or trim characters).
+- Include every occurrence, even if the same value appears multiple times.
+- Provide character offsets only if you are certain; otherwise omit them.
+
+Always capture the following categories:
+- Personal names (Western, Chinese, or other scripts), even without nearby titles.
+- URLs, including http/https/ftp schemes or www-prefixed links.
+- Contact details such as emails, phone numbers, fax numbers, and messaging IDs.
+- Identification numbers (government IDs, passport numbers, bank cards, account numbers).
+- Physical or mailing addresses.
+- Financial figures, salaries, invoices, or monetary amounts tied to people or organisations.
+- Job titles, roles, or relationships tied to individuals.
+
+If no sensitive entities are present, return an empty JSON array [].
+
+Example response:
+[{{"text": "Jane Doe", "label": "person_name"}}, {{"text": "https://example.com", "label": "url"}}]
+
+Segment ID: {segment_id}
+Text:
+{text}
+"""
 
 
 class LLMEntityExtractor:
