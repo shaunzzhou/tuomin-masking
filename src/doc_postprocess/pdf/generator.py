@@ -82,7 +82,7 @@ class PDFGenerator(BaseDocumentGenerator):
         original_filename: str = None,
         **kwargs,
     ) -> Path:
-        output_path = self.get_output_path(file_id)
+        output_path = self._resolve_output_path(file_id, original_filename)
 
         if self._can_apply_inline_pdf(masking_result):
             try:
@@ -95,6 +95,14 @@ class PDFGenerator(BaseDocumentGenerator):
         self._generate_via_reportlab(masking_result, output_path)
         logger.info("PDF文档已重新排版生成: %s", output_path)
         return output_path
+
+    def _resolve_output_path(self, file_id: str, original_filename: Optional[str]) -> Path:
+        if original_filename:
+            candidate = Path(original_filename).stem
+            if candidate:
+                filename = f"{candidate}_masked{self.get_file_extension()}"
+                return self.output_dir / filename
+        return self.get_output_path(file_id)
 
     # ------------------------------------------------------------------
     # Inline redaction helpers
