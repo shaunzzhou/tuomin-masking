@@ -8,7 +8,7 @@ import io
 import logging
 from collections import defaultdict
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 import fitz  # PyMuPDF
 from PIL import Image
@@ -18,6 +18,52 @@ from src.core.schemas import MaskingResult
 
 logger = logging.getLogger(__name__)
 logging.getLogger("PIL.PngImagePlugin").setLevel(logging.WARNING)
+
+_SHRINK_MIN = 0.2
+_SHRINK_MAX = 0.6
+_MONO_FONT = "Courier"
+_MONO_WIDTH_RATIO = 0.6  # approximate width ratio for Courier-Bold
+
+
+def _shrink_rect(rect: fitz.Rect) -> fitz.Rect:
+    """Shrink rectangle slightly to preserve nearby borders."""
+    shrunk = fitz.Rect(rect)
+    inset_x = min(max(shrunk.width * 0.03 + 0.1, _SHRINK_MIN), _SHRINK_MAX)
+
+    if shrunk.width > inset_x * 2:
+        shrunk.x0 += inset_x
+        shrunk.x1 -= inset_x
+    return shrunk
+
+
+def _shrink_char_rect(rect: fitz.Rect) -> fitz.Rect:
+    shrunk = fitz.Rect(rect)
+    inset_x = min(rect.width * 0.12, 0.35)
+    inset_y = min(rect.height * 0.18, 0.5)
+    if shrunk.width > inset_x * 2:
+        shrunk.x0 += inset_x
+        shrunk.x1 -= inset_x
+    if shrunk.height > inset_y * 2:
+        shrunk.y0 += inset_y
+        shrunk.y1 -= inset_y
+    return shrunk
+
+
+def _map_font_name(font_name: Optional[str]) -> str:
+    if not font_name:
+        return "Helvetica"
+    name = font_name.lower()
+    if "times" in name:
+        return "Times-Roman"
+    if "courier" in name:
+        return "Courier"
+    if "symbol" in name:
+        return "Symbol"
+    if "zapf" in name or "dingbat" in name:
+        return "ZapfDingbats"
+    if "helvetica" in name or "arial" in name:
+        return "Helvetica"
+    return "Helvetica"
 
 
 class PDFGenerator(BaseDocumentGenerator):
@@ -97,22 +143,127 @@ class PDFGenerator(BaseDocumentGenerator):
         for page_index, regions in text_masks.items():
             page = doc.load_page(page_index)
             image_option = getattr(fitz, "PDF_REDACT_IMAGE_PRESERVE", 0)
+            jobs: List[Tuple[List[fitz.Rect], Dict[str, object]]] = []
+
             for region in regions:
-                # replacement = region.get("replacement") or "***"
-                replacement = ""
-                for bbox in region.get("bboxes", []):
+                replacement = str(region.get("replacement") or "***")
+                bboxes: List[List[float]] = region.get("bboxes", [])
+                if not bboxes or not replacement:
+                    continue
+
+                raw_rects: List[fitz.Rect] = []
+                for bbox in bboxes:
                     try:
-                        rect = fitz.Rect(bbox)
-                        # padding = 1
-                        # rect = rect + (-padding, -padding, padding, padding)
-                        # rect = rect & page.rect
+                        raw_rect = fitz.Rect(bbox)
                     except Exception as exc:  # noqa: BLE001
                         logger.warning("无效的文本遮挡区域%s: %s", bbox, exc)
                         continue
-                    annot = page.add_redact_annot(rect, text=replacement, fill=(1, 1, 1))
-                    annot.set_border(width=0)
+                    raw_rects.append(fitz.Rect(raw_rect))
+                    rect = _shrink_rect(raw_rect) & page.rect
+                    annot = page.add_redact_annot(rect, text="", fill=None)
                     annot.update()
+
+                if not raw_rects:
+                    continue
+
+                jobs.append((raw_rects, region))
+
+            if not jobs:
+                page.apply_redactions(images=image_option)
+                continue
+
             page.apply_redactions(images=image_option)
+
+            for raw_rects, region in jobs:
+                replacement = str(region.get("replacement") or "***")
+                char_meta = region.get("char_meta", [])
+                union_rect = fitz.Rect(raw_rects[0])
+                for rr in raw_rects[1:]:
+                    union_rect |= rr
+                text_rect = union_rect & page.rect
+                if text_rect.width <= 0 or text_rect.height <= 0:
+                    continue
+
+                inset_x = min(max(text_rect.width * 0.01 + 0.1, 0.18), 0.6)
+                if text_rect.width > inset_x * 2:
+                    text_rect.x0 += inset_x
+                    text_rect.x1 -= inset_x
+                text_rect = text_rect & page.rect
+                if text_rect.width <= 0 or text_rect.height <= 0:
+                    continue
+
+                char_boxes: List[fitz.Rect] = []
+                if char_meta:
+                    for meta in char_meta:
+                        box = meta.get("bbox")
+                        if box:
+                            char_boxes.append(fitz.Rect(box) & page.rect)
+
+                char_count = max(len(replacement), 1)
+                if not char_boxes or len(char_boxes) != len(replacement):
+                    char_boxes.clear()
+                    advance = text_rect.width / char_count
+                    for idx in range(char_count):
+                        left = text_rect.x0 + idx * advance
+                        right = left + advance
+                        char_boxes.append(fitz.Rect(left, text_rect.y0, right, text_rect.y1))
+                    use_char_meta = False
+                else:
+                    use_char_meta = bool(char_meta)
+
+                font_name_hint = region.get("font_name")
+                font_name = _map_font_name(font_name_hint) if font_name_hint else _MONO_FONT
+
+                font_size_hint = None
+                try:
+                    if region.get("font_size"):
+                        font_size_hint = float(region["font_size"])  # type: ignore[index]
+                except Exception:  # noqa: BLE001
+                    font_size_hint = None
+
+                heights = [box.height for box in char_boxes if box.height > 0]
+                avg_height = sum(heights) / len(heights) if heights else text_rect.height
+                max_height = max(heights) if heights else text_rect.height
+                allowed_height = max(min(max_height * 1.02, text_rect.height * 0.98), 6.0)
+
+                if font_size_hint:
+                    target_size = font_size_hint
+                elif use_char_meta:
+                    target_size = avg_height * 0.95
+                else:
+                    target_size = (text_rect.width / char_count) / _MONO_WIDTH_RATIO
+
+                fontsize = max(min(target_size, allowed_height), 6.0)
+
+                for idx, box in enumerate(char_boxes):
+                    if idx >= len(replacement):
+                        break
+                    ch = replacement[idx]
+                    clipped = box & page.rect
+                    if clipped.width <= 0 or clipped.height <= 0:
+                        continue
+                    if use_char_meta:
+                        pad_x = min(clipped.width * 0.04 + 0.02, clipped.width * 0.45)
+                        pad_y = min(clipped.height * 0.06 + 0.02, clipped.height * 0.45)
+                        inner = fitz.Rect(
+                            clipped.x0 + pad_x,
+                            clipped.y0 + pad_y,
+                            clipped.x1 - pad_x,
+                            clipped.y1 - pad_y,
+                        )
+                    else:
+                        inner = _shrink_char_rect(clipped)
+                    if inner.width <= 0 or inner.height <= 0:
+                        continue
+                    baseline_adjust = 0.12 if not use_char_meta else 0.08
+                    baseline = inner.y1 - inner.height * baseline_adjust
+                    page.insert_text(
+                        (inner.x0, baseline),
+                        ch,
+                        fontsize=fontsize,
+                        fontname=font_name,
+                        color=(0, 0, 0),
+                    )
 
     def _apply_image_masks(self, doc: fitz.Document, image_masks: Dict[int, List[Dict[str, object]]]) -> None:
         for page_index, regions in image_masks.items():
