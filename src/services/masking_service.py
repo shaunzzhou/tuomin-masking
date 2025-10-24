@@ -224,7 +224,7 @@ class MaskingService:
                 }},
             )
         
-        print(mask_result)  
+        # print(mask_result)  
         if not mask_result.get("success", False):
             raise MaskingServiceError(mask_result.get("message", "脱敏处理失败"))
 

@@ -19,6 +19,8 @@ import os
 import re
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 import httpx
@@ -1084,6 +1086,13 @@ class CombinedEntityExtractor:
     ) -> None:
         self.regex_extractor = regex_extractor or RegexEntityExtractor()
         self.llm_extractor = llm_extractor or LLMEntityExtractor()
+        self._llm_log_enabled = os.getenv("MASKING_LLM_ENTITY_LOG", "1").lower() in {
+            "1",
+            "true",
+            "yes",
+            "on",
+        }
+        self._llm_log_dir = Path(os.getenv("MASKING_LLM_ENTITY_LOG_DIR", "logs/llm_entities"))
 
     def extract_entities(self, text: str) -> List[Dict[str, Any]]:
         regex_entities = self.regex_extractor.extract_entities(text)
@@ -1103,6 +1112,7 @@ class CombinedEntityExtractor:
         results: Dict[str, List[Dict[str, Any]]] = {
             block_id: [] for block_id, _ in blocks
         }
+        llm_log_records: List[Dict[str, Any]] = []
 
         # Regex extraction per block (轻量且定位准确)
         for block_id, text in blocks:
@@ -1117,6 +1127,7 @@ class CombinedEntityExtractor:
             if not block_text:
                 continue
 
+            llm_spans: List[Dict[str, Any]] = []
             used_ranges = {
                 (entity["start"], entity["end"])
                 for entity in results.get(block_id, [])
@@ -1135,16 +1146,16 @@ class CombinedEntityExtractor:
 
                 if isinstance(start, int) and isinstance(end, int):
                     used_ranges.add((start, end))
-                    results[block_id].append(
-                        {
-                            "text": block_text[start:end],
-                            "label": label,
-                            "start": start,
-                            "end": end,
-                            "confidence": confidence,
-                            "detected_by": f"llm:{self.llm_extractor.provider}",
-                        }
-                    )
+                    span = {
+                        "text": block_text[start:end],
+                        "label": label,
+                        "start": start,
+                        "end": end,
+                        "confidence": confidence,
+                        "detected_by": f"llm:{self.llm_extractor.provider}",
+                    }
+                    results[block_id].append(span)
+                    llm_spans.append(span)
                     continue
 
                 alignment = self._align_entity_in_block(block_text, text, used_ranges)
@@ -1153,16 +1164,37 @@ class CombinedEntityExtractor:
                     continue
                 start, end = alignment
                 used_ranges.add((start, end))
-                results[block_id].append(
+                span = {
+                    "text": block_text[start:end],
+                    "label": label,
+                    "start": start,
+                    "end": end,
+                    "confidence": confidence,
+                    "detected_by": f"llm:{self.llm_extractor.provider}",
+                }
+                results[block_id].append(span)
+                llm_spans.append(span)
+
+            if llm_spans:
+                logger.info(
+                    "llm.entities",
+                    extra={
+                        "payload": {
+                            "block_id": block_id,
+                            "provider": self.llm_extractor.provider,
+                            "spans": llm_spans,
+                        }
+                    },
+                )
+                llm_log_records.append(
                     {
-                        "text": block_text[start:end],
-                        "label": label,
-                        "start": start,
-                        "end": end,
-                        "confidence": confidence,
-                        "detected_by": f"llm:{self.llm_extractor.provider}",
+                        "block_id": block_id,
+                        "provider": self.llm_extractor.provider,
+                        "spans": llm_spans,
                     }
                 )
+
+        self._write_llm_entity_log(llm_log_records)
 
         for block_id, entities in results.items():
             if not entities:
@@ -1181,6 +1213,7 @@ class CombinedEntityExtractor:
                 seen_keys.add(key)
                 unique_entities.append(entity)
             results[block_id] = unique_entities
+            
 
         return results
 
@@ -1280,6 +1313,37 @@ class CombinedEntityExtractor:
         while end > start and block_text[end - 1].isspace():
             end -= 1
         return start, end
+
+    def _write_llm_entity_log(self, records: List[Dict[str, Any]]) -> None:
+        if not self._llm_log_enabled or not records:
+            return
+
+        try:
+            self._llm_log_dir.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:  # pragma: no cover - defensive
+            logger.warning("Unable to create LLM entity log directory %s: %s", self._llm_log_dir, exc)
+            return
+
+        timestamp = datetime.utcnow().strftime("%Y%m%dT%H%M%S_%f")
+        file_path = self._llm_log_dir / f"llm_entities_{timestamp}.jsonl"
+        header = {
+            "timestamp": datetime.utcnow().isoformat(),
+            "provider": self.llm_extractor.provider,
+            "model": getattr(self.llm_extractor, "model", None),
+            "max_segment_chars": getattr(self.llm_extractor, "max_segment_chars", None),
+            "segment_overlap": getattr(self.llm_extractor, "segment_overlap", None),
+        }
+
+        try:
+            with open(file_path, "w", encoding="utf-8") as handle:
+                handle.write(json.dumps({"metadata": header}, ensure_ascii=False) + "\n")
+                for record in records:
+                    handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+        except OSError as exc:  # pragma: no cover - defensive
+            logger.warning("Unable to write LLM entity log %s: %s", file_path, exc)
+            return
+
+        logger.info("LLM entities logged to %s", file_path)
 
     def close(self) -> None:
         if self._client:
