@@ -76,25 +76,3 @@ class FormatDetector:
         # 4. 默认选择PDF（最通用）
         # logger.info("使用默认格式: PDF")
         return OutputFormat.PDF
-
-    def get_output_extension(self, format_type: OutputFormat) -> str:
-        """获取输出文件扩展名"""
-        extensions = {
-            OutputFormat.PDF: '.pdf',
-            OutputFormat.WORD: '.docx',
-            OutputFormat.IMAGE: '.png',
-            OutputFormat.MARKDOWN: '.md',
-            OutputFormat.PPTX: '.pptx'
-        }
-        return extensions.get(format_type, '.pdf')
-
-    def get_generator_class_name(self, format_type: OutputFormat) -> str:
-        """获取对应的生成器类名"""
-        generators = {
-            OutputFormat.PDF: 'PDFGenerator',
-            OutputFormat.WORD: 'DOCXGenerator',
-            OutputFormat.IMAGE: 'ImageGenerator',
-            OutputFormat.MARKDOWN: 'MarkdownGenerator',
-            OutputFormat.PPTX: 'PPTXGenerator'
-        }
-        return generators.get(format_type, 'PDFGenerator')
