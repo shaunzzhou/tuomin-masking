@@ -58,7 +58,7 @@ LABEL_OPTIONS = [
     "amount",
     "position",
     "relationship",
-    "other",
+    # "other",  # Removed: too ambiguous, causes over-classification
     "url",
 ]
 
@@ -382,32 +382,34 @@ LABEL_OPTIONS = [
     "amount",
     "position",
     "relationship",
-    "other",
+    # "other",  # Removed: too ambiguous, causes over-classification
     "url",
 ]
 
-DEFAULT_PROMPT_TEMPLATE = """You are a data masking assistant. Given the text segment below, identify every span that contains sensitive personal or organisational information.
-Return the results as a compact JSON array. Each element must be an object with the keys "text" and "label". The "label" must be chosen from: {label_options}. Use "other" only when nothing else fits.
+DEFAULT_PROMPT_TEMPLATE = """You are a data masking assistant. Extract ONLY specific, identifiable personal or organizational information that must be protected.
 
-Output requirements:
-- Return valid JSON only. No explanations, markdown or code fences.
-- Preserve the exact text span (do not normalise or trim characters).
-- Include every occurrence, even if the same value appears multiple times.
-- Provide character offsets only if you are certain; otherwise omit them.
+Return valid JSON array with objects containing "text" and "label" keys. Labels: {label_options}.
 
-Always capture the following categories:
-- Personal names (Western, Chinese, or other scripts), even without nearby titles.
-- URLs, including http/https/ftp schemes or www-prefixed links.
-- Contact details such as emails, phone numbers, fax numbers, and messaging IDs.
-- Identification numbers (government IDs, passport numbers, bank cards, account numbers).
-- Physical or mailing addresses.
-- Financial figures, salaries, invoices, or monetary amounts tied to people or organisations.
-- Job titles, roles, or relationships tied to individuals.
+What to extract:
+- Full person names that identify specific individuals
+- Complete email addresses in proper format
+- Phone/fax numbers with actual digits
+- Government IDs, passport numbers, specific account numbers (e.g., "ACC-123456")
+- Complete postal addresses with street information
+- Exact monetary amounts with specific numbers (e.g., "$1,000", "500 USD")
+- Specific registered company or organization names
 
-If no sensitive entities are present, return an empty JSON array [].
+What NOT to extract:
+- Formulas, calculations, percentages (e.g., "0.05%", "10% discount")
+- Currency symbols or units alone (e.g., "USD", "USDT", "$", "€")
+- Mathematical expressions (e.g., "amount * rate", "X + Y")
+- Generic location names without street addresses
+- Time periods, durations, deadlines (e.g., "3 business days")
+- Generic contractual terms and clauses
+- Placeholder variables (e.g., "final deal amount", "total price")
+- Business jargon and generic references
 
-Example response:
-[{{"text": "Jane Doe", "label": "person_name"}}, {{"text": "https://example.com", "label": "url"}}]
+Return empty array [] if nothing matches.
 
 Segment ID: {segment_id}
 Text:
@@ -430,9 +432,8 @@ class LLMEntityExtractor:
         model: Optional[str] = None,
         provider: Optional[str] = None,
         prompt_template: Optional[str] = None,
-        max_segment_chars: Optional[int] = None,
-        segment_overlap: Optional[int] = None,
         timeout: Optional[float] = None,
+        temperature: Optional[float] = None,
         extra_headers: Optional[Dict[str, str]] = None,
     ) -> None:
         env = os.getenv
@@ -444,24 +445,11 @@ class LLMEntityExtractor:
         self.api_key = api_key or env("MASKING_LLM_API_KEY")
         self.model = model or env("MASKING_LLM_MODEL")
         self.prompt_template = prompt_template or env("MASKING_LLM_PROMPT", DEFAULT_PROMPT_TEMPLATE)
-        self.max_segment_chars = max_segment_chars or int(env("MASKING_LLM_MAX_SEGMENT", "1200"))
-        self.segment_overlap = segment_overlap or int(env("MASKING_LLM_SEGMENT_OVERLAP", "80"))
         self.timeout = timeout or float(env("MASKING_LLM_TIMEOUT", "30"))
+        self.temperature = temperature if temperature is not None else float(env("MASKING_LLM_TEMPERATURE", "0"))
         self.extra_headers = extra_headers or {}
         self.max_workers = int(env("MASKING_LLM_MAX_WORKERS", "4"))
         self.label_options = LABEL_OPTIONS
-
-        if self.max_segment_chars <= 0:
-            raise ValueError("max_segment_chars must be positive")
-        if self.segment_overlap < 0:
-            raise ValueError("segment_overlap cannot be negative")
-        if self.segment_overlap >= self.max_segment_chars:
-            logger.warning(
-                "Segment overlap (%s) >= max segment chars (%s); adjusting overlap.",
-                self.segment_overlap,
-                self.max_segment_chars,
-            )
-            self.segment_overlap = max(0, self.max_segment_chars // 4)
 
         self._enabled = bool(self.model and self.endpoint)
         if not self._enabled:
@@ -842,9 +830,12 @@ class LLMEntityExtractor:
         payload: Dict[str, Any] = {
             "model": self.model,
             "messages": [{"role": "user", "content": prompt}],
-            "temperature": 0,
-            "reasoning": {"effort": "low"},
+            "temperature": self.temperature,
         }
+        
+        # Add reasoning parameter only if using deepseek models
+        if "deepseek" in self.model.lower():
+            payload["reasoning"] = {"effort": "low"}
 
         client = self._client or httpx.Client(timeout=self.timeout)
         close_after = client is not self._client

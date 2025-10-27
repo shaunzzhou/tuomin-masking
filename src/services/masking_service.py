@@ -291,12 +291,12 @@ class MaskingService:
                 masking_record = MaskingRecord(
                     entity_id=entity_id,
                     entity_type=entity.get("label", "unknown"),
+                    block_id=block_id,
                     original_text=entity.get("text", ""),
                     masked_text="***",  # 临时占位符，postprocess阶段会生成实际的mask
-                    position=(entity.get("start", 0), entity.get("end", 0)),
+                    text_position={"start": entity.get("start", 0), "end": entity.get("end", 0)},
                     confidence=entity.get("confidence", 1.0),
-                    block_id=block_id,
-                    processing_type=processing_type,
+                    masking_rule=entity.get("detected_by", "unknown"),
                 )
                 masking_records.append(masking_record)
 
@@ -308,11 +308,10 @@ class MaskingService:
 
         return MaskingResult(
             success=True,
-            message="实体检测成功",
             masked_blocks=masked_blocks,
             masking_records=masking_records,
             document_info=parsed_document.document_info,
-            processing_stats={
+            masking_stats={
                 "total_blocks": len(masked_blocks),
                 "total_entities": len(masking_records),
                 "blocks_with_sensitive_data": sum(1 for block in masked_blocks if block.has_sensitive_data),
