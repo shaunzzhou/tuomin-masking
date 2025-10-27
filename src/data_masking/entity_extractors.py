@@ -61,6 +61,7 @@ LABEL_OPTIONS = [
     "relationship",
     # "other",  # Removed: too ambiguous, causes over-classification
     "url",
+    "wallet_address",
 ]
 
 ADDRESS_TRIM_KEYWORDS: Tuple[str, ...] = (
@@ -287,6 +288,43 @@ def _default_regex_patterns() -> List[RegexPattern]:
             ),
             group=1,
             description="Honorific followed by Western name",
+        ),
+        
+        # Wallet addresses --------------------------------------------
+        RegexPattern(
+            label="wallet_address",
+            expression=r"\b(?:0x[a-fA-F0-9]{40})\b",
+            description="Ethereum address (0x + 40 hex chars)",
+        ),
+        RegexPattern(
+            label="wallet_address",
+            expression=r"\b(?:[13][a-km-zA-HJ-NP-Z1-9]{25,34})\b",
+            description="Bitcoin P2PKH/P2SH address (Base58, starts with 1 or 3)",
+        ),
+        RegexPattern(
+            label="wallet_address",
+            expression=r"\b(?:bc1[a-z0-9]{39,59})\b",
+            description="Bitcoin Bech32 address (starts with bc1)",
+        ),
+        RegexPattern(
+            label="wallet_address",
+            expression=r"\b(?:T[A-Za-z1-9]{33})\b",
+            description="TRON address (starts with T, 34 chars)",
+        ),
+        RegexPattern(
+            label="wallet_address",
+            expression=r"\b(?:r[a-km-zA-HJ-NP-Z1-9]{32,34})\b",
+            description="Ripple (XRP) address (Base58, starts with r, typically 33-34 chars)",
+        ),
+        RegexPattern(
+            label="wallet_address",
+            expression=r"\b(?:L[a-km-zA-HJ-NP-Z1-9]{26,33})\b",
+            description="Litecoin address (starts with L)",
+        ),
+        RegexPattern(
+            label="wallet_address",
+            expression=r"\b(?:bnb1[a-z0-9]{38})\b",
+            description="Binance Chain address (starts with bnb1)",
         ),
     ]
 
