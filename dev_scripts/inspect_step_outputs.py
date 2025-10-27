@@ -273,18 +273,25 @@ class OutputInspector:
             # 读取原始文件
             import asyncio
             
+            self.log_and_print(f"Reading file: {self.sample_file}")
+            with open(self.sample_file, 'rb') as f:
+                file_bytes = f.read()
+            self.log_and_print(f"File size: {len(file_bytes)} bytes")
+            
             async def run_masking():
-                with open(self.pdf_file, 'rb') as f:
-                    file_bytes = f.read()
-                
-                return await masking_service.process_document(
-                    file_name=self.pdf_file.name,
+                self.log_and_print("Calling MaskingService.process_document...")
+                result = await masking_service.process_document(
+                    file_name=self.sample_file.name,
                     file_bytes=file_bytes,
                     masking_options={}  # 使用默认选项
                 )
+                self.log_and_print("MaskingService.process_document completed")
+                return result
             
             # 运行异步方法
+            self.log_and_print("Starting asyncio.run...")
             masking_service_result = asyncio.run(run_masking())
+            self.log_and_print("asyncio.run completed")
             
             self.log_and_print("MaskingService Results:")
             self.log_and_print(f"File ID: {masking_service_result.file_id}")
