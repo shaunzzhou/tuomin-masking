@@ -336,8 +336,6 @@ class DocumentMasker:
         """
         将LLM在masked文本中检测到的实体位置映射回原始文本
         """
-        # 简化版本：如果LLM检测的实体不与regex实体重叠，则保留
-        # TODO: 实现更精确的位置映射逻辑
         original_entities = []
         
         for llm_entity in llm_entities:
@@ -346,27 +344,51 @@ class DocumentMasker:
             llm_text = llm_entity.get('text', '')
             
             # 在原始文本中查找相同的文本
+            # 注意：如果LLM看到的是"OMC Chambers, Wickhams Cay 1"（空格连接）
+            # 而原始文本是"OMC Chambers,\nWickhams Cay 1"（换行连接）
+            # 我们需要进行灵活匹配
             try:
+                # 方法1: 直接查找（适用于单行实体）
                 original_start = original_content.find(llm_text)
-                if original_start != -1:
+                
+                if original_start == -1:
+                    # 方法2: 尝试将原始文本的换行也替换成空格后查找
+                    normalized_original = original_content.replace('\n', ' ')
+                    normalized_start = normalized_original.find(llm_text)
+                    
+                    if normalized_start != -1:
+                        # 找到了！现在需要映射回原始位置
+                        # 计算在原始文本中，这个位置之前有多少个\n被替换成了空格
+                        original_start = normalized_start
+                        original_end = normalized_start + len(llm_text)
+                        
+                        # 重新提取原始文本中的实体文本（可能包含\n）
+                        actual_original_text = original_content[original_start:original_end]
+                    else:
+                        # 都找不到，跳过
+                        continue
+                else:
                     original_end = original_start + len(llm_text)
-                    
-                    # 检查是否与regex实体重叠
-                    overlaps = False
-                    for regex_entity in regex_entities:
-                        regex_start = regex_entity.get('start', 0)
-                        regex_end = regex_entity.get('end', 0)
-                        if not (original_end <= regex_start or original_start >= regex_end):
-                            overlaps = True
-                            break
-                    
-                    if not overlaps:
-                        mapped_entity = llm_entity.copy()
-                        mapped_entity['start'] = original_start
-                        mapped_entity['end'] = original_end
-                        original_entities.append(mapped_entity)
-            except:
+                    actual_original_text = llm_text
+                
+                # 检查是否与regex实体重叠
+                overlaps = False
+                for regex_entity in regex_entities:
+                    regex_start = regex_entity.get('start', 0)
+                    regex_end = regex_entity.get('end', 0)
+                    if not (original_end <= regex_start or original_start >= regex_end):
+                        overlaps = True
+                        break
+                
+                if not overlaps:
+                    mapped_entity = llm_entity.copy()
+                    mapped_entity['start'] = original_start
+                    mapped_entity['end'] = original_end
+                    mapped_entity['text'] = actual_original_text  # 使用原始文本（可能包含\n）
+                    original_entities.append(mapped_entity)
+            except Exception as e:
                 # 映射失败，跳过这个实体
+                logger.debug(f"Failed to map LLM entity '{llm_text}': {e}")
                 continue
         
         return original_entities
@@ -392,17 +414,23 @@ class DocumentMasker:
         """
         直接调用LLM提取实体，不分段处理
         """
+        # 保存原始内容用于实体位置映射
+        original_content = content
+        
+        # 将换行符替换为空格，帮助LLM更好地理解跨行内容（如地址）
+        llm_content = content.replace('\n', ' ')
+        
         # 如果内容太长，截断处理
-        if len(content) > self.max_llm_length:
-            content = content[:self.max_llm_length]
+        if len(llm_content) > self.max_llm_length:
+            llm_content = llm_content[:self.max_llm_length]
             logger.warning(f"Content truncated to {self.max_llm_length} characters for LLM processing")
         
         # 直接调用LLM的底层方法，绕过分段逻辑
         llm_extractor = self.data_masker.entity_extractor.llm_extractor
         
-        # 构建prompt
+        # 构建prompt（使用替换后的内容）
         prompt = llm_extractor.prompt_template.format(
-            text=content,
+            text=llm_content,
             segment_id="direct_call",
             label_options=", ".join(llm_extractor.label_options)
         )
@@ -411,10 +439,10 @@ class DocumentMasker:
         try:
             raw_entities = llm_extractor._call_llm(prompt)
             
-            # 标准化实体格式
+            # 标准化实体格式（使用替换后的内容进行匹配）
             normalized_entities = []
             for entity in raw_entities:
-                normalized = llm_extractor._normalise_llm_entity(entity, content, 0)
+                normalized = llm_extractor._normalise_llm_entity(entity, llm_content, 0)
                 if normalized:
                     normalized_entities.append(normalized)
             

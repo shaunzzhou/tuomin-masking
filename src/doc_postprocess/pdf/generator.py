@@ -110,9 +110,24 @@ class PDFGenerator(BaseDocumentGenerator):
     def _can_apply_inline_pdf(self, masking_result: MaskingResult) -> bool:
         document_info = masking_result.document_info or {}
         original_pdf = document_info.get("original_pdf_path")
+        
+        logger.info("🔍 检查是否可以使用 inline redaction:")
+        logger.info("  - original_pdf_path: %s", original_pdf)
+        logger.info("  - PDF 文件存在: %s", original_pdf and Path(original_pdf).exists() if original_pdf else False)
+        
         if not original_pdf or not Path(original_pdf).exists():
+            logger.warning("❌ 没有原始 PDF 路径或文件不存在，将使用 ReportLab 重新排版")
             return False
-        return any(block.mask_regions for block in masking_result.masked_blocks)
+        
+        has_mask_regions = any(block.mask_regions for block in masking_result.masked_blocks)
+        logger.info("  - 有 mask_regions: %s", has_mask_regions)
+        
+        if not has_mask_regions:
+            logger.warning("❌ 没有 mask_regions，将使用 ReportLab 重新排版")
+            return False
+        
+        logger.info("✅ 可以使用 inline redaction (直接在原 PDF 上遮挡)")
+        return True
 
     def _generate_with_inline_redaction(self, masking_result: MaskingResult, output_path: Path) -> None:
         original_pdf = Path(masking_result.document_info["original_pdf_path"])

@@ -268,6 +268,14 @@ class MaskingService:
             if original_block is None:
                 continue
                 
+            # 生成 mask_regions（从检测到的实体）
+            mask_regions = self._generate_mask_regions(
+                detected_entities=detected_entities,
+                original_block=original_block,
+                content=content,
+                processing_type=processing_type
+            )
+            
             # 创建MaskedBlock（保持原始内容，实体信息存储在recovery_data中）
             masked_block = MaskedBlock(
                 block_id=block_id,
@@ -277,7 +285,7 @@ class MaskingService:
                 confidence=original_block.confidence,
                 metadata=original_block.metadata,
                 masked_content=content,  # 保持原始内容
-                mask_regions=[],  # 将在postprocess阶段生成
+                mask_regions=mask_regions,  # 从实体生成的坐标
                 has_sensitive_data=len(detected_entities) > 0,
                 entities_in_block=[f"entity_{block_id}_{i}" for i in range(len(detected_entities))],
                 original_content=content,
@@ -318,6 +326,144 @@ class MaskingService:
                 "entities_by_type": entities_by_type,
             },
         )
+
+    def _generate_mask_regions(
+        self,
+        detected_entities: list[Dict[str, Any]],
+        original_block: Any,  # DocumentBlock
+        content: str,
+        processing_type: str
+    ) -> list[Dict[str, Any]]:
+        """
+        根据检测到的实体生成 mask_regions（坐标信息）
+        
+        Args:
+            detected_entities: 检测到的实体列表
+            original_block: 原始的 DocumentBlock
+            content: 文本内容
+            processing_type: 处理类型 (text/image)
+            
+        Returns:
+            mask_regions 列表
+        """
+        if processing_type != "text":
+            # 图片类型的处理暂时跳过
+            return []
+        
+        if not detected_entities:
+            return []
+        
+        metadata = original_block.metadata or {}
+        spans = metadata.get("spans", [])
+        char_spans = metadata.get("char_spans")
+        
+        if not spans:
+            logger.debug(f"Block {original_block.block_id} 没有 spans 信息，无法生成 mask_regions")
+            return []
+        
+        # 获取页码
+        page_index = None
+        if original_block.coordinates:
+            page_index = original_block.coordinates.get("page")
+        if page_index is None:
+            page_index = metadata.get("page_index")
+        if page_index is None:
+            logger.debug(f"Block {original_block.block_id} 没有页码信息")
+            return []
+        
+        mask_regions = []
+        
+        # 为每个实体生成 mask_region
+        for entity in detected_entities:
+            start = entity.get("start", 0)
+            end = entity.get("end", 0)
+            original_text = entity.get("text", "")
+            
+            if not original_text or start >= end:
+                continue
+            
+            # 收集这个实体的 bboxes
+            bboxes = self._collect_bboxes_for_range(spans, start, end, char_spans)
+            
+            if not bboxes:
+                logger.debug(f"实体 '{original_text}' (pos {start}-{end}) 无法找到对应的 bbox")
+                continue
+            
+            # 获取字体信息
+            font_name, font_size = self._pick_span_font(spans, start, end)
+            if not font_size and bboxes:
+                height = bboxes[0][3] - bboxes[0][1]
+                font_size = max(height * 0.6, 6.0)
+            
+            # 生成替换文本（星号）
+            replacement = "*" * len(original_text)
+            
+            mask_regions.append({
+                "type": "text",
+                "page": page_index,
+                "bboxes": bboxes,
+                "original": original_text,
+                "replacement": replacement,
+                "font_name": font_name,
+                "font_size": font_size,
+            })
+        
+        logger.info(f"Block {original_block.block_id} 生成了 {len(mask_regions)} 个 mask_regions")
+        return mask_regions
+
+    def _collect_bboxes_for_range(
+        self,
+        spans: list[Dict[str, Any]],
+        start: int,
+        end: int,
+        char_spans: Optional[list[Dict[str, Any]]] = None
+    ) -> list[list[float]]:
+        """收集指定文本范围的 bounding boxes"""
+        bboxes = []
+        
+        if char_spans:
+            # 如果有字符级别的 spans，使用它们
+            for char_span in char_spans:
+                char_start = char_span.get("start", 0)
+                char_end = char_span.get("end", 0)
+                
+                # 检查是否有重叠
+                if char_start < end and char_end > start:
+                    bbox = char_span.get("bbox")
+                    if bbox and len(bbox) == 4:
+                        bboxes.append(bbox)
+        else:
+            # 否则使用普通的 spans
+            for span in spans:
+                span_start = span.get("start", 0)
+                span_end = span.get("end", 0)
+                
+                # 检查是否有重叠
+                if span_start < end and span_end > start:
+                    bbox = span.get("bbox")
+                    if bbox and len(bbox) == 4:
+                        bboxes.append(bbox)
+        
+        return bboxes
+
+    def _pick_span_font(
+        self,
+        spans: list[Dict[str, Any]],
+        start: int,
+        end: int
+    ) -> tuple[Optional[str], Optional[float]]:
+        """选择合适的字体信息"""
+        for span in spans:
+            span_start = span.get("start", 0)
+            span_end = span.get("end", 0)
+            
+            # 找到第一个重叠的 span
+            if span_start < end and span_end > start:
+                font_name = span.get("font")
+                font_size = span.get("size")
+                return font_name, font_size
+        
+        return None, None
 
     def _prepare_docx_native_update(
         self,

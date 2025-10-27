@@ -56,6 +56,7 @@ LABEL_OPTIONS = [
     "address",
     "email",
     "amount",
+    "date",
     "position",
     "relationship",
     # "other",  # Removed: too ambiguous, causes over-classification
@@ -198,22 +199,69 @@ def _default_regex_patterns() -> List[RegexPattern]:
             ),
             description="Currency amounts with symbol",
         ),
+        # Date patterns - comprehensive Chinese and English formats
         RegexPattern(
             label="date",
             expression=(
-                r"\b(?:20\d{2}|19\d{2})[-/.年](?:0?[1-9]|1[0-2])"
-                r"(?:[-/.月](?:0?[1-9]|[12]\d|3[01]))?(?:日)?\b"
+                # YYYY-MM-DD, YYYY/MM/DD, YYYY.MM.DD with optional separators
+                r"\b(?:20\d{2}|19\d{2})[-/.\s](?:0?[1-9]|1[0-2])[-/.\s](?:0?[1-9]|[12]\d|3[01])\b"
             ),
-            description="Dates in common numeric formats",
+            description="ISO date format YYYY-MM-DD",
+        ),
+        RegexPattern(
+            label="date",
+            expression=(
+                # DD-MM-YYYY, DD/MM/YYYY, DD.MM.YYYY
+                r"\b(?:0?[1-9]|[12]\d|3[01])[-/.\s](?:0?[1-9]|1[0-2])[-/.\s](?:20\d{2}|19\d{2})\b"
+            ),
+            description="European date format DD-MM-YYYY",
+        ),
+        RegexPattern(
+            label="date",
+            expression=(
+                # MM-DD-YYYY, MM/DD/YYYY, MM.DD.YYYY (American format)
+                r"\b(?:0?[1-9]|1[0-2])[-/.\s](?:0?[1-9]|[12]\d|3[01])[-/.\s](?:20\d{2}|19\d{2})\b"
+            ),
+            description="American date format MM-DD-YYYY",
+        ),
+        RegexPattern(
+            label="date",
+            expression=(
+                # Chinese format: 2024年10月27日
+                r"(?:20\d{2}|19\d{2})年(?:0?[1-9]|1[0-2])月(?:0?[1-9]|[12]\d|3[01])日"
+            ),
+            description="Chinese date format YYYY年MM月DD日",
+        ),
+        RegexPattern(
+            label="date",
+            expression=(
+                # Partial Chinese format: 2024年10月 (without day)
+                r"(?:20\d{2}|19\d{2})年(?:0?[1-9]|1[0-2])月"
+            ),
+            description="Chinese date format YYYY年MM月",
+        ),
+        RegexPattern(
+            label="date",
+            expression=(
+                # English month names: October 27, 2024 or 27 October 2024
+                r"\b(?:(?:0?[1-9]|[12]\d|3[01])\s+)?(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|"
+                r"Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"
+                r"\s+(?:0?[1-9]|[12]\d|3[01])?,?\s+(?:20\d{2}|19\d{2})\b"
+            ),
+            description="English date with month name",
+            flags=re.IGNORECASE,
+        ),
+        RegexPattern(
+            label="date",
+            expression=(
+                # Compact format: YYYYMMDD
+                r"\b(?:20\d{2}|19\d{2})(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\b"
+            ),
+            description="Compact date format YYYYMMDD",
         ),
         # Address & organisation --------------------------------------------
-        # RegexPattern(
-        #     label="address",
-        #     expression=r"(?:地址|住址|Address)[：:]?\s*([^\n，。,；;]+)",
-        #     group=1,
-        #     description="Address with keyword",
-        # ),
-
+        # Note: Address detection is handled by LLM for better accuracy with multi-line addresses
+        
         RegexPattern(
             label="person_name",
             expression=(
@@ -380,34 +428,39 @@ LABEL_OPTIONS = [
     "address",
     "email",
     "amount",
+    "date",
     "position",
     "relationship",
     # "other",  # Removed: too ambiguous, causes over-classification
     "url",
 ]
 
-DEFAULT_PROMPT_TEMPLATE = """You are a data masking assistant. Extract ONLY specific, identifiable personal or organizational information that must be protected.
+DEFAULT_PROMPT_TEMPLATE = """You are a data masking assistant. Extract specific personal or organizational information that should be protected.
 
 Return valid JSON array with objects containing "text" and "label" keys. Labels: {label_options}.
 
-What to extract:
-- Full person names that identify specific individuals
-- Complete email addresses in proper format
-- Phone/fax numbers with actual digits
-- Government IDs, passport numbers, specific account numbers (e.g., "ACC-123456")
-- Complete postal addresses with street information
-- Exact monetary amounts with specific numbers (e.g., "$1,000", "500 USD")
-- Specific registered company or organization names
+Extract these types:
+- Person names (full names of specific individuals)
+- Email addresses (complete email format)
+- Phone/fax numbers (with actual digits)
+- Government IDs, passport numbers, account numbers
+- Addresses with location details:
+  * ANY text following "Registered Address:", "Office Address:", "Address:" (even if partial)
+  * Street addresses with building names, numbers, or unit information
+  * Addresses containing country, state, city, or district names
+- Monetary amounts with specific numbers (e.g., "$1,000", "500 USD")
+- Dates (e.g., "2024-10-27", "October 27, 2024", "2024年10月27日")
+- Company or organization names (registered entities)
 
-What NOT to extract:
-- Formulas, calculations, percentages (e.g., "0.05%", "10% discount")
-- Currency symbols or units alone (e.g., "USD", "USDT", "$", "€")
-- Mathematical expressions (e.g., "amount * rate", "X + Y")
-- Generic location names without street addresses
-- Time periods, durations, deadlines (e.g., "3 business days")
-- Generic contractual terms and clauses
-- Placeholder variables (e.g., "final deal amount", "total price")
-- Business jargon and generic references
+DO NOT extract:
+- Formulas, calculations (e.g., "0.05%", "amount * rate")
+- Currency symbols alone (e.g., "USD", "$" without numbers)
+- Standalone location names (e.g., "Singapore", "China" alone)
+- Time periods without dates (e.g., "3 business days")
+- Generic terms (e.g., "final deal amount", "total price")
+- Relative time (e.g., "End Time", "Start Date" without actual dates)
+
+IMPORTANT: If you see "Registered Address:" or similar labels, extract the COMPLETE address that follows, even if it spans multiple lines.
 
 Return empty array [] if nothing matches.
 
