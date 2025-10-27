@@ -199,7 +199,7 @@ class MaskingService:
 
         # Get processing method once
         processing_method = parsed_document.document_info.get("processing_method", "unknown")
-        
+
         content_list = []
         for block in parsed_document.document_blocks:
             item = {
@@ -226,8 +226,8 @@ class MaskingService:
             entities = item.get("detected_entities", [])
             for entity in entities:
                 logger.info(
-                    "entity.detected",
-                    extra={"payload": {
+                "entity.detected",
+                extra={"payload": {
                         "block_id": block_id,
                         "entity_type": entity.get("label"),
                         "text": entity.get("text"),
@@ -249,7 +249,7 @@ class MaskingService:
         # 构建新的返回结构：原始内容 + 检测到的实体
         masked_blocks = []
         masking_records = []
-        
+
         # 将content_with_entities转换为MaskedBlock格式
         for item in content_with_entities:
             block_id = item.get("block_id")
@@ -292,12 +292,12 @@ class MaskingService:
                 recovery_data={"postprocess_data": postprocess_data, "detected_entities": detected_entities},
             )
             masked_blocks.append(masked_block)
-            
+
             # 创建MaskingRecord
             for i, entity in enumerate(detected_entities):
                 entity_id = f"entity_{block_id}_{i}"
                 masking_record = MaskingRecord(
-                    entity_id=entity_id,
+                entity_id=entity_id,
                     entity_type=entity.get("label", "unknown"),
                     block_id=block_id,
                     original_text=entity.get("text", ""),
@@ -346,20 +346,10 @@ class MaskingService:
         Returns:
             mask_regions 列表
         """
-        if processing_type != "text":
-            # 图片类型的处理暂时跳过
-            return []
-        
         if not detected_entities:
             return []
         
         metadata = original_block.metadata or {}
-        spans = metadata.get("spans", [])
-        char_spans = metadata.get("char_spans")
-        
-        if not spans:
-            logger.debug(f"Block {original_block.block_id} 没有 spans 信息，无法生成 mask_regions")
-            return []
         
         # 获取页码
         page_index = None
@@ -371,9 +361,39 @@ class MaskingService:
             logger.debug(f"Block {original_block.block_id} 没有页码信息")
             return []
         
+        # 根据 processing_type 选择不同的处理方式
+        if processing_type == "text":
+            # PDF 文本块：使用 spans/char_spans
+            return self._generate_mask_regions_for_text(
+                detected_entities, original_block, content, page_index, metadata
+            )
+        elif processing_type == "image":
+            # OCR 图片块：使用 ocr_segments
+            return self._generate_mask_regions_for_ocr(
+                detected_entities, original_block, content, page_index, metadata
+            )
+        else:
+            logger.debug(f"Block {original_block.block_id} 的 processing_type '{processing_type}' 不支持生成 mask_regions")
+            return []
+    
+    def _generate_mask_regions_for_text(
+        self,
+        detected_entities: list[Dict[str, Any]],
+        original_block: Any,
+        content: str,
+        page_index: int,
+        metadata: Dict[str, Any]
+    ) -> list[Dict[str, Any]]:
+        """为 PDF 文本块生成 mask_regions"""
+        spans = metadata.get("spans", [])
+        char_spans = metadata.get("char_spans")
+        
+        if not spans:
+            logger.debug(f"Block {original_block.block_id} 没有 spans 信息，无法生成 mask_regions")
+            return []
+        
         mask_regions = []
         
-        # 为每个实体生成 mask_region
         for entity in detected_entities:
             start = entity.get("start", 0)
             end = entity.get("end", 0)
@@ -410,6 +430,156 @@ class MaskingService:
         
         logger.info(f"Block {original_block.block_id} 生成了 {len(mask_regions)} 个 mask_regions")
         return mask_regions
+    
+    def _generate_mask_regions_for_ocr(
+        self,
+        detected_entities: list[Dict[str, Any]],
+        original_block: Any,
+        content: str,
+        page_index: int,
+        metadata: Dict[str, Any]
+    ) -> list[Dict[str, Any]]:
+        """为 OCR 图片块生成 mask_regions"""
+        ocr_segments = metadata.get("ocr_segments", [])
+        image_xref = metadata.get("image_xref")
+        
+        if not ocr_segments:
+            logger.debug(f"Block {original_block.block_id} 没有 ocr_segments 信息，无法生成 mask_regions")
+            return []
+        
+        # 检查是否有 image_xref（PDF 内嵌图片）
+        # 如果有，使用图片遮挡；如果没有，使用文本遮挡
+        use_image_masking = image_xref is not None
+        
+        mask_regions = []
+        
+        for entity in detected_entities:
+            start = entity.get("start", 0)
+            end = entity.get("end", 0)
+            original_text = entity.get("text", "")
+            
+            if not original_text or start >= end:
+                continue
+            
+            # 找到与这个实体位置重叠的 OCR segments，并裁剪 bbox 只覆盖实体部分
+            pixel_bboxes = []
+            for segment in ocr_segments:
+                seg_start = segment.get("start", 0)
+                seg_end = segment.get("end", 0)
+                seg_text = segment.get("text", "")
+                
+                # 检查是否有重叠
+                if seg_start < end and seg_end > start:
+                    pixel_bbox = segment.get("pixel_bbox")
+                    if not pixel_bbox or len(pixel_bbox) != 4:
+                        continue
+                    
+                    # 计算实体在这个 segment 中的相对位置（基于字符宽度加权）
+                    overlap_start = max(start, seg_start)
+                    overlap_end = min(end, seg_end)
+                    
+                    # 如果 segment 长度为 0，跳过
+                    if seg_start >= seg_end:
+                        continue
+                    
+                    # 计算加权位置比例
+                    start_ratio = self._calculate_text_position_ratio(seg_text, overlap_start - seg_start)
+                    end_ratio = self._calculate_text_position_ratio(seg_text, overlap_end - seg_start)
+                    
+                    # 裁剪 bbox（假设文本是从左到右排列）
+                    x0, y0, x1, y1 = pixel_bbox
+                    bbox_width = x1 - x0
+                    
+                    cropped_x0 = x0 + bbox_width * start_ratio
+                    cropped_x1 = x0 + bbox_width * end_ratio
+                    
+                    cropped_bbox = [cropped_x0, y0, cropped_x1, y1]
+                    pixel_bboxes.append(cropped_bbox)
+            
+            if not pixel_bboxes:
+                logger.debug(f"OCR实体 '{original_text}' (pos {start}-{end}) 无法找到对应的 bbox")
+                continue
+            
+            if use_image_masking:
+                # PDF 内嵌图片：使用图片遮挡（马赛克）
+                mask_regions.append({
+                    "type": "image",
+                    "page": page_index,
+                    "pixel_bboxes": pixel_bboxes,  # 注意是复数形式
+                    "image_xref": image_xref,
+                    "original": original_text,
+                })
+            else:
+                # 纯图片文件：使用文本遮挡（在图片坐标上绘制星号）
+                # 估算字体大小（从 bbox 高度）
+                font_size = None
+                if pixel_bboxes:
+                    height = pixel_bboxes[0][3] - pixel_bboxes[0][1]
+                    font_size = max(height * 0.6, 6.0)
+                
+                # 生成替换文本（星号）
+                replacement = "*" * len(original_text)
+                
+                mask_regions.append({
+                    "type": "text",
+                    "page": page_index,
+                    "bboxes": pixel_bboxes,  # PDF 坐标系统
+                    "original": original_text,
+                    "replacement": replacement,
+                    "font_name": None,  # OCR 没有字体信息
+                    "font_size": font_size,
+                })
+        
+        if use_image_masking:
+            logger.info(f"OCR Block {original_block.block_id} 生成了 {len(mask_regions)} 个图片 mask_regions (xref={image_xref})")
+        else:
+            logger.info(f"OCR Block {original_block.block_id} 生成了 {len(mask_regions)} 个文本 mask_regions")
+        
+        return mask_regions
+    
+    def _estimate_char_width(self, ch: str) -> float:
+        """估算字符的相对宽度"""
+        if '\u4e00' <= ch <= '\u9fff':  # 中文字符
+            return 1.0
+        elif ch.isalpha():  # 英文字母
+            if ch.isupper():
+                return 0.7
+            else:
+                return 0.6
+        elif ch.isdigit():  # 数字
+            return 0.6
+        elif ch in '@._-':  # 邮箱/网址常用符号
+            return 0.5
+        elif ch in ':：':  # 冒号
+            return 0.4
+        else:
+            return 0.5
+    
+    def _calculate_text_position_ratio(self, text: str, char_position: int) -> float:
+        """
+        基于字符宽度加权计算文本位置比例
+        
+        Args:
+            text: 完整文本
+            char_position: 字符位置（从 0 开始）
+        
+        Returns:
+            位置比例 (0.0 到 1.0)
+        """
+        if not text or char_position <= 0:
+            return 0.0
+        
+        if char_position >= len(text):
+            return 1.0
+        
+        # 计算总宽度和目标位置的宽度
+        total_width = sum(self._estimate_char_width(ch) for ch in text)
+        position_width = sum(self._estimate_char_width(ch) for ch in text[:char_position])
+        
+        if total_width <= 0:
+            return 0.0
+        
+        return position_width / total_width
 
     def _collect_bboxes_for_range(
         self,

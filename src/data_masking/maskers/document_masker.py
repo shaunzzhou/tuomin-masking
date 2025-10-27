@@ -75,8 +75,9 @@ class DocumentMasker:
                     'index': i  # 保持原始顺序
                 }
                 
-                if processing_type == 'image' or not content or not content.strip():
-                    # 图像类型或空内容跳过实体检测
+                # 跳过没有文本内容的 block
+                # 注意：即使 processing_type 是 'image'，如果有 OCR 文本（content 不为空），也要进行实体检测
+                if not content or not content.strip():
                     base_item['detected_entities'] = []
                     items_to_skip.append(base_item)
                 else:
