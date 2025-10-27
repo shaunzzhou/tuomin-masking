@@ -17,24 +17,6 @@ logger = logging.getLogger(__name__)
 _DIAGNOSTIC_RECORDS: List[Dict[str, object]] = []
 
 
-@dataclass
-class MaskRegion:
-    """Simple container for downstream redaction instructions."""
-
-    type: str  # "text" | "image"
-    page: int
-    bboxes: List[List[float]]
-    replacement: str
-
-    def to_dict(self) -> Dict[str, object]:
-        return {
-            "type": self.type,
-            "page": self.page,
-            "bboxes": self.bboxes,
-            "replacement": self.replacement,
-        }
-
-
 def _map_table_masks(
     masked_block: MaskedBlock,
     source_block: DocumentBlock,

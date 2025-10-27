@@ -110,21 +110,6 @@ class DataMasker:
         logger.info(f"文本脱敏完成，处理了{len(masking_info)}个实体")
         return masked_text, masking_info
 
-
-
-    def get_masking_statistics(self) -> Dict[str, Any]:
-        """
-        获取脱敏统计信息
-
-        Returns:
-            统计信息字典
-        """
-        return {
-            'total_entities': 0,
-            'entity_types': {},
-            'mapping_file': None
-        }
-
     if __name__ == "__main__":
         # 测试代码
         import sys
@@ -146,8 +131,3 @@ class DataMasker:
         print(f"脱敏信息:")
         for info in masking_info:
             print(f"  {info['original_text']} -> {info['masking_token']} ({info['entity_type']})")
-
-
-        # 显示统计信息
-        stats = masker.get_masking_statistics()
-        print(f"统计信息: {stats}")

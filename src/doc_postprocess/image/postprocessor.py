@@ -192,42 +192,6 @@ class ImageMaskGenerator:
 
         return result_image
 
-    def _save_temp_image(self, image: Image.Image) -> str:
-        """保存临时图像文件用于PaddleOCR处理"""
-        import tempfile
-        import uuid
-
-        temp_dir = os.path.join("data", "temp")
-        os.makedirs(temp_dir, exist_ok = True)
-
-        temp_filename = f"temp_char_detection_{uuid.uuid4().hex[:8]}.png"
-        temp_path = os.path.join(temp_dir, temp_filename)
-
-        image.save(temp_path)
-        return temp_path
-
-    def _apply_fallback_line_masking(self,
-                                   image: Image.Image,
-                                   mask_items: List[Dict[str, Any]],
-                                   default_style: str) -> Image.Image:
-        """回退到行级遮挡的方法"""
-        result_image = image.copy()
-
-        print("🔄 执行行级遮挡（回退方案）")
-
-        for item in mask_items:
-            coords = item.get('mask_coordinates', {})
-            if coords:
-                x, y = coords.get('x', 0), coords.get('y', 0)
-                width, height = coords.get('width', 0), coords.get('height', 0)
-                result_image = self._apply_single_mask(
-                    result_image, x, y, width, height, default_style
-                )
-
-                print(f"  🎨 行级遮挡 '{item.get('original_text', '')}' 在 ({x:.0f}, {y:.0f}) 尺寸 {width:.0f}×{height:.0f}")
-
-        return result_image
-
     def _group_masks_by_line(self, mask_items: List[Dict[str, Any]]) -> Dict[Tuple[int, int, int, int], List[Dict]]:
         """
         按行分组遮挡项目（具有相似y坐标的项目归为一行）

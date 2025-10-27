@@ -172,9 +172,3 @@ class OutputManager:
             getattr(block, 'processing_type', 'text') == 'image'
             for block in masking_result.masked_blocks
         )
-
-
-
-    def get_supported_formats(self) -> list:
-        """获取支持的输出格式列表"""
-        return [fmt.value for fmt in OutputFormat]
