@@ -3,8 +3,6 @@
 负责文本级别的敏感信息脱敏处理
 """
 
-import re
-import pickle
 import logging
 from typing import Dict, List, Any, Optional, Tuple
 from src.data_masking.entity_extractors import CombinedEntityExtractor
@@ -16,46 +14,17 @@ logger = logging.getLogger(__name__)
 class DataMasker:
     """数据脱敏器类"""
 
-    def __init__(self, masking_map_file: str = "masking_map.pkl", enable_change_tracking: bool = True):
+    def __init__(self, masking_map_file: Optional[str] = None, enable_change_tracking: bool = True):
         """
         初始化数据脱敏器
 
         Args:
-            masking_map_file: 脱敏映射表文件路径
+            masking_map_file: 历史参数，保留以兼容旧调用；当前逻辑已不使用
             enable_change_tracking: 是否启用更改跟踪
         """
-        self.masking_map_file = masking_map_file
-        self.masking_map = self._load_masking_map()
+        _ = masking_map_file
         self.entity_extractor = CombinedEntityExtractor()
         self.change_tracker = MaskingChangeTracker() if enable_change_tracking else None
-
-    def _load_masking_map(self) -> Dict[str, str]:
-        """
-        加载脱敏映射表
-
-        Returns:
-            脱敏映射表字典
-        """
-        try:
-            with open(self.masking_map_file, 'rb') as f:
-                mapping = pickle.load(f)
-                logger.info(f"成功加载脱敏映射表，包含{len(mapping)}个映射")
-                return mapping
-        except FileNotFoundError:
-            logger.info("脱敏映射表文件不存在，创建新的映射表")
-            return {}
-        except Exception as e:
-            logger.error(f"加载脱敏映射表失败: {str(e)}")
-            return {}
-
-    def _save_masking_map(self):
-        """保存脱敏映射表"""
-        try:
-            with open(self.masking_map_file, 'wb') as f:
-                pickle.dump(self.masking_map, f)
-                logger.info(f"成功保存脱敏映射表，包含{len(self.masking_map)}个映射")
-        except Exception as e:
-            logger.error(f"保存脱敏映射表失败: {str(e)}")
 
     def _generate_masking_token(self, entity_type: str, original_text: str) -> str:
         """
@@ -72,32 +41,8 @@ class DataMasker:
         if not text:
             return "***"
 
-        entity_label = (entity_type or "").lower()
-        if entity_label == "email":
-            masked_chars = []
-            for char in text:
-                if char == "@":
-                    masked_chars.append(char)
-                elif char.isspace():
-                    masked_chars.append(char)
-                else:
-                    masked_chars.append("*")
-            return "".join(masked_chars)
-
         masked_chars = ["*" if not char.isspace() else char for char in text]
         return "".join(masked_chars)
-
-    def _find_existing_masking_token(self, original_text: str) -> Optional[str]:
-        """
-        查找已存在的脱敏标记
-
-        Args:
-            original_text: 原始文本
-
-        Returns:
-            已存在的脱敏标记，如果没有则返回None
-        """
-        return self.masking_map.get(original_text)
 
     def mask_text(self, text: str) -> Tuple[str, List[Dict[str, Any]]]:
         """
@@ -141,15 +86,7 @@ class DataMasker:
             entity_type = entity['label']
             start_pos = entity['start']
             end_pos = entity['end']
-
-            expected_token = self._generate_masking_token(entity_type, original_text)
-            existing_token = self._find_existing_masking_token(original_text)
-
-            if existing_token == expected_token:
-                masking_token = existing_token
-            else:
-                masking_token = expected_token
-                self.masking_map[original_text] = masking_token
+            masking_token = self._generate_masking_token(entity_type, original_text)
 
             masked_text = masked_text[:start_pos] + masking_token + masked_text[end_pos:]
 
@@ -161,8 +98,6 @@ class DataMasker:
                 'confidence': float(entity.get('confidence', 1.0)),
                 'detected_by': entity.get('detected_by', 'unknown')
             })
-
-        self._save_masking_map()
 
         if self.change_tracker and masking_info:
             self.change_tracker.record_masking_changes(
@@ -184,48 +119,11 @@ class DataMasker:
         Returns:
             统计信息字典
         """
-        entity_types = {}
-        total_entities = len(self.masking_map)
-
-        for original_text, masking_token in self.masking_map.items():
-            # 从脱敏标记中提取实体类型
-            match = re.search(r'__MASKED_(\w+)_\w+__', masking_token)
-            if match:
-                entity_type = match.group(1)
-                entity_types[entity_type] = entity_types.get(entity_type, 0) + 1
-
         return {
-            'total_entities': total_entities,
-            'entity_types': entity_types,
-            'mapping_file': self.masking_map_file
+            'total_entities': 0,
+            'entity_types': {},
+            'mapping_file': None
         }
-
-    def clear_masking_map(self):
-        """清空脱敏映射表"""
-        self.masking_map.clear()
-        self._save_masking_map()
-        logger.info("脱敏映射表已清空")
-
-    def export_masking_map(self, export_file: str):
-        """
-        导出脱敏映射表
-
-        Args:
-            export_file: 导出文件路径
-        """
-        try:
-            with open(export_file, 'w', encoding='utf-8') as f:
-                f.write("原始文本,脱敏标记,实体类型\n")
-                for original_text, masking_token in self.masking_map.items():
-                    # 从脱敏标记中提取实体类型
-                    match = re.search(r'__MASKED_(\w+)_\w+__', masking_token)
-                    entity_type = match.group(1) if match else "UNKNOWN"
-                    f.write(f'"{original_text}", "{masking_token}", "{entity_type}"\n')
-
-            logger.info(f"脱敏映射表已导出到: {export_file}")
-        except Exception as e:
-            logger.error(f"导出脱敏映射表失败: {str(e)}")
-
 
     if __name__ == "__main__":
         # 测试代码

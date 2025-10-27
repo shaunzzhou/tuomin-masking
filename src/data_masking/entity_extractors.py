@@ -240,17 +240,6 @@ def _default_regex_patterns() -> List[RegexPattern]:
             group=1,
             description="Honorific followed by Western name",
         ),
-        RegexPattern(
-            label="person_name",
-            expression=(
-                r"(?<![\w-])"
-                r"([A-Z][a-z]*(?:[-'][A-Za-z]+)*(?:\s+[A-Z][a-z]*(?:[-'][A-Za-z]+)*){1,3})"
-                r"(?:\s+(?:Jr\.|Sr\.|II|III|IV|V))?"
-                r"(?!\s+(?:Limited|Ltd|Inc|Corp|Corporation|Company|Group|Holding|Holdings|University|College|Hospital|Bank|Committee|Report|Summary|Agreement|Contract)\b)"
-            ),
-            group=1,
-            description="Standalone Western-style personal names",
-        ),
     ]
 
 
@@ -323,13 +312,21 @@ class RegexEntityExtractor:
                         end -= trimmed_chars
                         if end <= start:
                             continue
-                    elif pattern_cfg.label == "person_name":
-                        if not self._looks_like_person_name(entity_text):
-                            continue
 
                     key = (start, end, entity_text)
-                    print(
-                        f"[RegexEntityExtractor] match label={pattern_cfg.label} text={entity_text!r} span=({start},{end})"
+                    # 添加结构化日志
+                    logger.debug(
+                        "regex.entity",
+                        extra={
+                            "payload": {
+                                "label": pattern_cfg.label,
+                                "text": entity_text,
+                                "start": start,
+                                "end": end,
+                                "confidence": pattern_cfg.confidence,
+                                "pattern": pattern_cfg.expression,
+                            }
+                        },
                     )
                     if key in seen:
                         continue
@@ -367,86 +364,6 @@ class RegexEntityExtractor:
         trimmed = len(value) - len(cleaned)
         return cleaned, trimmed
 
-    def _looks_like_person_name(self, value: str) -> bool:
-        if not value:
-            return False
-
-        value = value.strip()
-        if not value:
-            return False
-
-        # Chinese names consisting of 2-4 characters
-        if re.fullmatch(r"[\u4e00-\u9fa5]{2,4}", value):
-            return True
-
-        suffixes = {"Jr", "Jr.", "Sr", "Sr.", "II", "III", "IV", "V"}
-        tokens = [token for token in re.split(r"\s+", value) if token]
-        if not tokens:
-            return False
-
-        cleaned_tokens: List[str] = []
-        for token in tokens:
-            candidate = token.strip(",.;:()[]{}<>\"'")
-            if not candidate:
-                continue
-            if candidate in suffixes:
-                continue
-            cleaned_tokens.append(candidate)
-
-        if len(cleaned_tokens) < 2 or len(cleaned_tokens) > 4:
-            return False
-
-        stopwords = {
-            "annual",
-            "report",
-            "summary",
-            "statement",
-            "balance",
-            "sheet",
-            "income",
-            "project",
-            "plan",
-            "company",
-            "limited",
-            "ltd",
-            "inc",
-            "corp",
-            "corporation",
-            "group",
-            "holding",
-            "holdings",
-            "meeting",
-            "minutes",
-            "committee",
-            "agreement",
-            "contract",
-            "policy",
-            "schedule",
-            "agenda",
-            "department",
-            "university",
-            "college",
-            "hospital",
-            "bank",
-            "branch",
-            "headquarters",
-            "office",
-        }
-
-        if any(token.lower() in stopwords for token in cleaned_tokens):
-            return False
-
-        has_alpha_component = False
-        for token in cleaned_tokens:
-            if re.fullmatch(r"[A-Z][a-z]*(?:[-'][A-Za-z]+)*", token):
-                if len(token) > 1:
-                    has_alpha_component = True
-                continue
-            if re.fullmatch(r"[A-Z]\.", token):
-                continue
-            return False
-
-        return has_alpha_component
 
 
 # ---------------------------------------------------------------------------

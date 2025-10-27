@@ -112,14 +112,7 @@ class CharacterCoordinateMapper:
 
             char_result = response.json()
 
-            # 保存调试信息
-            debug_dir = os.path.join("data", "debug", "character_detection")
-            os.makedirs(debug_dir, exist_ok = True)
-            debug_file = os.path.join(debug_dir, f"char_detection_{os.path.basename(image_path)}.json")
-            with open(debug_file, 'w', encoding='utf-8') as f:
-                json.dump(char_result, f, ensure_ascii=False, indent=2)
-
-            print(f"💾 字符级检测结果已保存: {debug_file}")
+            # Debug file saving removed for production
 
             # 解析字符级检测结果
             character_coordinates = self._parse_character_detection_result(
@@ -384,17 +377,8 @@ class CharacterCoordinateMapper:
                     label = f"{char_coord['entity_type']}: {char_coord['original_text']}"
                     draw.text((x, max(0, y - 20)), label, fill = "red")
 
-                # 保存可视化图像
-                debug_dir = os.path.join("data", "debug", "character_detection")
-                os.makedirs(debug_dir, exist_ok = True)
-
-                base_name = os.path.splitext(os.path.basename(image_path))[0]
-                viz_filename = f"char_viz_{base_name}.png"
-                viz_path = os.path.join(debug_dir, viz_filename)
-
-                image.save(viz_path)
-
-                return viz_path
+                # Visualization saving removed for production
+                return ""
 
         except Exception as e:
             logger.error(f"创建字符级检测可视化失败: {str(e)}")

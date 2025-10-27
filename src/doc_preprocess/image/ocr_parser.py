@@ -102,8 +102,7 @@ class PaddleOCRImageParser:
                     "Content-Type": "application/json"
                 }
 
-                print(f"🖼️ 调用PaddleOCR API处理图像: {os.path.basename(file_path)}")
-                logger.info(f"🖼️ 调用PaddleOCR API处理图像: {file_path}")
+                logger.info(f"调用PaddleOCR API处理图像: {file_path}")
 
                 # 调用PaddleOCR API (支持重试)
                 response = await self._call_api_with_retry(
@@ -123,71 +122,15 @@ class PaddleOCRImageParser:
             # 3. 处理返回的OCR结果
             response_json = response.json()
 
-            print("🔍 PaddleOCR图像API原始结果: ")
-            print("🔍 " + "=" * 50)
-            print(f"🔍 Response keys: {list(response_json.keys())}")
-            logger.info("🔍 PaddleOCR图像API原始结果: ")
-            logger.info("🔍 " + "=" * 50)
-            logger.info(f"🔍 Response keys: {list(response_json.keys())}")
+            logger.info("PaddleOCR图像API原始结果")
+            logger.info(f"Response keys: {list(response_json.keys())}")
 
-            try:
-                paddle_debug_dir = self.settings.debug_dir / "paddle_responses"
-                paddle_debug_dir.mkdir(parents=True, exist_ok=True)
-
-                response_debug_file = paddle_debug_dir / f"paddle_response_{Path(file_path).name}.json"
-                import json
-                with open(response_debug_file, 'w', encoding='utf-8') as f:
-                    json.dump(response_json, f, ensure_ascii=False, indent=2)
-                print(f"📝 PaddleOCR HTTP响应已保存: {response_debug_file}")
-                logger.info(f"PaddleOCR HTTP响应已保存: {response_debug_file}")
-            except Exception as e:
-                logger.warning(f"保存PaddleOCR响应调试文件失败: {str(e)}")
-
-            try:
-                ocr_dir = self.settings.ocr_debug_dir
-                ocr_dir.mkdir(parents=True, exist_ok=True)
-
-                paddle_debug_file = ocr_dir / f"paddle_ocr_image_raw_{Path(file_path).name}.json"
-                with open(paddle_debug_file, 'w', encoding='utf-8') as f:
-                    json.dump(response_json, f, ensure_ascii=False, indent=2)
-                logger.info(f"PaddleOCR图像原始结果已保存: {paddle_debug_file}")
-            except Exception as e:
-                logger.warning(f"保存PaddleOCR图像调试文件失败: {str(e)}")
+            # Debug file saving removed for production
 
             # 4. 转换为统一ParsedDocument格式
             parsed_doc = self._convert_image_result_to_parsed_document(response_json, file_path)
 
-            # 5. 生成坐标调试图像（帮助验证坐标准确性）
-            try:
-                debug_output_dir = self.settings.debug_dir / "ocr_coordinates"
-                debug_output_dir.mkdir(parents=True, exist_ok=True)
-
-                # 保持原始图像格式
-                original_ext = Path(file_path).suffix.lower()
-                if original_ext not in ['.jpg', '.jpeg', '.png', '.bmp', '.tiff', '.webp']:
-                    original_ext = '.png'  # 默认使用png作为fallback
-
-                # 生成标准OCR框图像
-                debug_image_path = self.visualizer.draw_ocr_boxes(
-                    file_path,
-                    parsed_doc,
-                    str(debug_output_dir / f"{Path(file_path).stem}_ocr_boxes{original_ext}")
-                )
-                print(f"🎯 OCR坐标调试图像已生成: {debug_image_path}")
-                logger.info(f"OCR坐标调试图像已生成: {debug_image_path}")
-
-                # 生成详细坐标调试图像（同时显示矩形框和原始四边形）
-                detailed_debug_path = self.visualizer.create_coordinate_debug_image(
-                    file_path,
-                    parsed_doc,
-                    str(debug_output_dir / f"{Path(file_path).stem}_detailed_debug{original_ext}")
-                )
-                print(f"🔍 详细坐标调试图像已生成: {detailed_debug_path}")
-                logger.info(f"详细坐标调试图像已生成: {detailed_debug_path}")
-
-            except Exception as e:
-                logger.warning(f"生成OCR坐标调试图像失败: {str(e)}")
-                print(f"⚠️ 生成OCR坐标调试图像失败: {str(e)}")
+            # Coordinate visualization removed for production
 
             return parsed_doc
 
@@ -217,7 +160,7 @@ class PaddleOCRImageParser:
             if file_size > self.max_image_size:
                 raise ValueError(f"图像文件过大: {file_size} bytes. 最大支持: {self.max_image_size} bytes")
 
-            print(f"🔍 图像文件验证通过: {os.path.basename(file_path)} ({file_size:,} bytes)")
+            logger.info(f"图像文件验证通过: {os.path.basename(file_path)} ({file_size:,} bytes)")
 
 
 
@@ -296,7 +239,7 @@ class PaddleOCRImageParser:
                         rec_scores = pruned_result.get("rec_scores", [])
                         dt_polys = pruned_result.get("dt_polys", [])
 
-                        print(f"🔍 图像中检测到 {len(rec_texts)} 行文本")
+                        logger.info(f"图像中检测到 {len(rec_texts)} 行文本")
                         logger.info(f"图像中检测到 {len(rec_texts)} 行文本，{len(dt_polys)} 个坐标区域")
 
                         # 处理每行文本
@@ -367,11 +310,11 @@ class PaddleOCRImageParser:
                                 document_blocks.append(block)
                                 current_block_id += 1
 
-                                print(f"  文本 {i+1}: '{text_content[:50]}{'...' if len(text_content) > 50 else ''}' (置信度: {confidence:.3f})")
+                                logger.debug(f"文本 {i+1}: '{text_content[:50]}{'...' if len(text_content) > 50 else ''}' (置信度: {confidence:.3f})")
 
             # 如果没有识别到任何文本
             if not document_blocks:
-                print("⚠️ 图像中未检测到文本内容")
+                logger.warning("图像中未检测到文本内容")
                 block = DocumentBlock(
                     block_id = "image_block_1",
                     block_type = "empty",

@@ -4,7 +4,9 @@
 """
 
 import logging
+import os
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any, Dict, List, Optional, Tuple
 
 from src.data_masking.maskers.data_masker import DataMasker
@@ -14,121 +16,413 @@ logger = logging.getLogger(__name__)
 
 class DocumentMasker:
     """文档脱敏器类"""
-    
-    def __init__(self, masking_map_file: str = "masking_map.pkl"):
+
+    def __init__(self, masking_map_file: Optional[str] = None):
         """
         初始化文档脱敏器
-        
+
         Args:
-            masking_map_file: 脱敏映射表文件路径
+            masking_map_file: 历史参数，保留以兼容旧代码；当前逻辑已不依赖持久化映射
         """
-        self.data_masker = DataMasker(masking_map_file)
+        _ = masking_map_file
+        self.data_masker = DataMasker()
+        self.max_workers = int(os.getenv("MASKING_CONCURRENT_BLOCKS", "4"))
+        self.max_llm_length = int(os.getenv("MASKING_LLM_MAX_LENGTH", "4000"))
     
 
 
     def mask_document(self, content_list: List[Dict[str, Any]]) -> Dict[str, Any]:
         """
-        对文档内容列表进行脱敏处理（支持双轨处理策略）
+        新的两阶段脱敏处理：regex -> LLM -> 返回entities
 
         Args:
             content_list: 文档内容列表，每个元素包含：
-                - type: 内容类型
                 - content: 文本内容
-                - processing_type: "text" 或 "image" (双轨处理策略)
-                - block_id: 块唯一标识（可选）
-                - coordinates: 坐标信息（图像类必需）
-                - page: 页码等其他信息
+                - block_id: 块唯一标识
+                - processing_type: "text" 或 "image"
+                - postprocess_data: 格式特定数据
 
         Returns:
-            脱敏处理结果, 符合技术文档MaskingResult格式
+            脱敏处理结果，包含原始内容和检测到的实体
         """
         if not content_list:
             return {
                 'success': False,
                 'message': '文档内容为空',
-                'masked_content_list': [],
-                'masking_info': {}
+                'content_with_entities': [],
+                'total_entities': 0
             }
 
-        masked_content_list: List[Dict[str, Any]] = []
-        all_masking_info: Dict[str, Dict[str, Any]] = {}
-
-        # 预处理块信息，确保每个块有稳定的 block_id
-        prepared_content = []
-        for index, item in enumerate(content_list, start=1):
-            block = item.copy()
-            block.setdefault('block_id', block.get('block_id', f'block_{index}'))
-            prepared_content.append(block)
-        groups = self._group_content_blocks(prepared_content)
-
-        text_groups_for_extraction: List[Tuple[str, str]] = [
-            (group['group_id'], group['content'])
-            for group in groups
-            if group['type'] == 'text'
-            and group['content'].strip()
-        ]
-
-        batched_entities: Dict[str, List[Dict[str, Any]]] = {}
-        if text_groups_for_extraction:
-            batched_entities = self.data_masker.entity_extractor.extract_entities_for_blocks(
-                text_groups_for_extraction
-            )
-
-        masking_map_updated = False
+        content_with_entities = []
+        total_entities = 0
 
         try:
-            for group in groups:
-                if group['type'] == 'text':
-                    group_entities = batched_entities.get(group['group_id'], [])
-                    masked_items, group_masking_info, map_updated = self._process_text_block_group(
-                        group,
-                        group_entities,
-                    )
-                    masking_map_updated = masking_map_updated or map_updated
-                    masked_content_list.extend(masked_items)
-                    all_masking_info.update(group_masking_info)
+            # 分离需要处理的items和可以跳过的items
+            items_to_process = []
+            items_to_skip = []
+            
+            for i, item in enumerate(content_list):
+                block_id = item.get('block_id', f'block_{i+1}')
+                content = item.get('content', '')
+                processing_type = item.get('processing_type', 'text')
+                postprocess_data = item.get('postprocess_data', {})
+                
+                base_item = {
+                    'block_id': block_id,
+                    'content': content,
+                    'processing_type': processing_type,
+                    'postprocess_data': postprocess_data,
+                    'index': i  # 保持原始顺序
+                }
+                
+                if processing_type == 'image' or not content or not content.strip():
+                    # 图像类型或空内容跳过实体检测
+                    base_item['detected_entities'] = []
+                    items_to_skip.append(base_item)
                 else:
-                    block = group['blocks'][0]
-                    content = block.get('content', '')
-                    if not content or not content.strip():
-                        masked_content_list.append(block)
-                        continue
+                    items_to_process.append(base_item)
+            
+            # 并发处理需要实体检测的items
+            if items_to_process:
+                max_workers = min(len(items_to_process), self.max_workers)
+                logger.info(f"开始并发实体检测，{len(items_to_process)}个blocks，{max_workers}个并发")
+                
+                with ThreadPoolExecutor(max_workers=max_workers) as executor:
+                    # 提交任务
+                    future_to_item = {
+                        executor.submit(self._process_single_item, item): item 
+                        for item in items_to_process
+                    }
+                    
+                    # 收集结果
+                    for future in as_completed(future_to_item):
+                        item = future_to_item[future]
+                        try:
+                            detected_entities = future.result()
+                            item['detected_entities'] = detected_entities
+                            total_entities += len(detected_entities)
+                        except Exception as e:
+                            logger.error(f"处理block {item['block_id']} 时出错: {e}")
+                            item['detected_entities'] = []
+            
+            # 合并所有结果并按原始顺序排序
+            all_items = items_to_process + items_to_skip
+            all_items.sort(key=lambda x: x['index'])
+            
+            # 移除index字段并构建最终结果
+            for item in all_items:
+                del item['index']
+                content_with_entities.append(item)
 
-                    processing_type = block.get('processing_type', 'text')
-                    block_id = block['block_id']
-
-                    if processing_type == "image":
-                        masked_item, masking_info = self._process_image_block(block, block_id)
-                    else:
-                        logger.warning(
-                            f"未知的processing_type: {processing_type}，默认使用文本处理"
-                        )
-                        masked_item, masking_info = self._process_text_block(block, block_id)
-
-                    masked_content_list.append(masked_item)
-                    all_masking_info.update(masking_info)
-
-            if masking_map_updated:
-                self.data_masker._save_masking_map()
-
-            logger.info(f"文档脱敏完成，处理了 {len(all_masking_info)} 个实体")
+            logger.info(f"实体检测完成，总共检测到 {total_entities} 个实体")
 
             return {
                 'success': True,
-                'message': '文档脱敏成功',
-                'masked_content_list': masked_content_list,
-                'masking_info': all_masking_info,
-                'total_entities': len(all_masking_info)
+                'message': '实体检测成功',
+                'content_with_entities': content_with_entities,
+                'total_entities': total_entities
             }
 
         except Exception as e:
-            logger.error(f"文档脱敏失败: {str(e)}")
+            logger.error(f"实体检测失败: {str(e)}")
             return {
                 'success': False,
-                'message': f'文档脱敏失败: {str(e)}',
-                'masked_content_list': [],
-                'masking_info': {}
+                'message': f'实体检测失败: {str(e)}',
+                'content_with_entities': [],
+                'total_entities': 0
             }
+
+    def _process_single_item(self, item: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """
+        处理单个item的实体检测（用于并发处理）
+        """
+        block_id = item['block_id']
+        content = item['content']
+        
+        return self._two_stage_entity_detection(content, block_id)
+
+    def _two_stage_entity_detection(self, content: str, block_id: str) -> List[Dict[str, Any]]:
+        """
+        两阶段实体检测：regex -> LLM
+        
+        Args:
+            content: 文本内容
+            block_id: 块ID
+            
+        Returns:
+            检测到的实体列表
+        """
+        # 1. 记录原文
+        logger.debug(
+            "entity.detection.start",
+            extra={
+                "payload": {
+                    "block_id": block_id,
+                    "step": "1_original_content",
+                    "original_content": content,
+                    "content_length": len(content),
+                }
+            },
+        )
+        
+        all_entities = []
+        
+        # 阶段1: Regex检测
+        regex_entities = self.data_masker.entity_extractor.regex_extractor.extract_entities(content)
+        for entity in regex_entities:
+            entity['detected_by'] = 'regex'
+            entity['block_id'] = block_id
+            all_entities.append(entity)
+        
+        # 2. 记录Regex检测结果
+        logger.debug(
+            "entity.detection.regex_complete",
+            extra={
+                "payload": {
+                    "block_id": block_id,
+                    "step": "2_regex_detection",
+                    "regex_entities_count": len(regex_entities),
+                    "regex_entities": [
+                        {
+                            "text": entity.get('text'),
+                            "label": entity.get('label'),
+                            "start": entity.get('start'),
+                            "end": entity.get('end'),
+                            "confidence": entity.get('confidence'),
+                        }
+                        for entity in regex_entities
+                    ]
+                }
+            },
+        )
+        
+        # 阶段2: 准备LLM输入（用***替换regex实体）
+        llm_input_content = self._mask_regex_entities_for_llm(content, regex_entities)
+        
+        # 3. 记录LLM输入内容
+        logger.debug(
+            "entity.detection.llm_input",
+            extra={
+                "payload": {
+                    "block_id": block_id,
+                    "step": "3_llm_input_content",
+                    "llm_input_content": llm_input_content,
+                    "masked_entities_count": len(regex_entities),
+                }
+            },
+        )
+        
+        original_llm_entities = []
+        # LLM检测 - 直接处理，不分段
+        if llm_input_content.strip():  # 只有在还有内容时才调用LLM
+            llm_entities = self._extract_entities_direct_llm(llm_input_content)
+            
+            # 4. 记录LLM原始输出
+            logger.debug(
+                "entity.detection.llm_raw_output",
+                extra={
+                    "payload": {
+                        "block_id": block_id,
+                        "step": "4_llm_raw_output",
+                        "llm_raw_entities": [
+                            {
+                                "text": entity.get('text'),
+                                "label": entity.get('label'),
+                                "start": entity.get('start'),
+                                "end": entity.get('end'),
+                                "confidence": entity.get('confidence'),
+                            }
+                            for entity in llm_entities
+                        ]
+                    }
+                },
+            )
+            
+            # 将LLM实体的位置映射回原始文本
+            original_llm_entities = self._map_llm_entities_to_original(
+                content, llm_input_content, llm_entities, regex_entities
+            )
+            
+            # 5. 记录LLM映射后的结果
+            logger.debug(
+                "entity.detection.llm_mapped",
+                extra={
+                    "payload": {
+                        "block_id": block_id,
+                        "step": "5_llm_mapped_entities",
+                        "llm_mapped_entities": [
+                            {
+                                "text": entity.get('text'),
+                                "label": entity.get('label'),
+                                "start": entity.get('start'),
+                                "end": entity.get('end'),
+                                "confidence": entity.get('confidence'),
+                            }
+                            for entity in original_llm_entities
+                        ]
+                    }
+                },
+            )
+            
+            for entity in original_llm_entities:
+                entity['detected_by'] = 'llm'
+                entity['block_id'] = block_id
+                all_entities.append(entity)
+        
+        # 去重和排序
+        all_entities = self._deduplicate_entities(all_entities)
+        all_entities.sort(key=lambda x: x.get('start', 0))
+        
+        # 6. 记录最终结果汇总（INFO级别 - 生产环境需要）
+        logger.info(
+            "entity.detection.summary",
+            extra={
+                "payload": {
+                    "block_id": block_id,
+                    "total_entities": len(all_entities),
+                    "entities_by_source": {
+                        "regex": len([e for e in all_entities if e.get('detected_by') == 'regex']),
+                        "llm": len([e for e in all_entities if e.get('detected_by') == 'llm']),
+                    },
+                    "entities_by_type": {
+                        label: len([e for e in all_entities if e.get('label') == label])
+                        for label in set(entity.get('label', 'unknown') for entity in all_entities)
+                    } if all_entities else {}
+                }
+            },
+        )
+        
+        # 记录详细实体信息（DEBUG级别 - 调试时需要）
+        if all_entities:
+            logger.debug(
+                "entity.detection.final_details",
+                extra={
+                    "payload": {
+                        "block_id": block_id,
+                        "step": "6_final_entities",
+                        "final_entities": [
+                            {
+                                "text": entity.get('text'),
+                                "label": entity.get('label'),
+                                "start": entity.get('start'),
+                                "end": entity.get('end'),
+                                "confidence": entity.get('confidence'),
+                                "detected_by": entity.get('detected_by'),
+                            }
+                            for entity in all_entities
+                        ]
+                    }
+                },
+            )
+        
+        return all_entities
+    
+    def _mask_regex_entities_for_llm(self, content: str, regex_entities: List[Dict[str, Any]]) -> str:
+        """
+        用***替换regex检测到的实体，为LLM准备输入
+        """
+        masked_content = content
+        for entity in regex_entities:
+            original_text = entity.get('text', '')
+            if original_text:
+                mask_token = '*' * len(original_text)
+                masked_content = masked_content.replace(original_text, mask_token)
+        
+        return masked_content
+    
+    def _map_llm_entities_to_original(self, original_content: str, llm_input: str, 
+                                    llm_entities: List[Dict[str, Any]], 
+                                    regex_entities: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """
+        将LLM在masked文本中检测到的实体位置映射回原始文本
+        """
+        # 简化版本：如果LLM检测的实体不与regex实体重叠，则保留
+        # TODO: 实现更精确的位置映射逻辑
+        original_entities = []
+        
+        for llm_entity in llm_entities:
+            llm_start = llm_entity.get('start', 0)
+            llm_end = llm_entity.get('end', 0)
+            llm_text = llm_entity.get('text', '')
+            
+            # 在原始文本中查找相同的文本
+            try:
+                original_start = original_content.find(llm_text)
+                if original_start != -1:
+                    original_end = original_start + len(llm_text)
+                    
+                    # 检查是否与regex实体重叠
+                    overlaps = False
+                    for regex_entity in regex_entities:
+                        regex_start = regex_entity.get('start', 0)
+                        regex_end = regex_entity.get('end', 0)
+                        if not (original_end <= regex_start or original_start >= regex_end):
+                            overlaps = True
+                            break
+                    
+                    if not overlaps:
+                        mapped_entity = llm_entity.copy()
+                        mapped_entity['start'] = original_start
+                        mapped_entity['end'] = original_end
+                        original_entities.append(mapped_entity)
+            except:
+                # 映射失败，跳过这个实体
+                continue
+        
+        return original_entities
+    
+    def _deduplicate_entities(self, entities: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """
+        去除重复的实体
+        """
+        seen = set()
+        unique_entities = []
+        
+        for entity in entities:
+            # 使用(start, end, text)作为唯一标识
+            key = (entity.get('start'), entity.get('end'), entity.get('text'))
+            if key not in seen:
+                seen.add(key)
+                unique_entities.append(entity)
+        
+        return unique_entities
+
+
+    def _extract_entities_direct_llm(self, content: str) -> List[Dict[str, Any]]:
+        """
+        直接调用LLM提取实体，不分段处理
+        """
+        # 如果内容太长，截断处理
+        if len(content) > self.max_llm_length:
+            content = content[:self.max_llm_length]
+            logger.warning(f"Content truncated to {self.max_llm_length} characters for LLM processing")
+        
+        # 直接调用LLM的底层方法，绕过分段逻辑
+        llm_extractor = self.data_masker.entity_extractor.llm_extractor
+        
+        # 构建prompt
+        prompt = llm_extractor.prompt_template.format(
+            text=content,
+            segment_id="direct_call",
+            label_options=", ".join(llm_extractor.label_options)
+        )
+        
+        # 直接调用LLM
+        try:
+            raw_entities = llm_extractor._call_llm(prompt)
+            
+            # 标准化实体格式
+            normalized_entities = []
+            for entity in raw_entities:
+                normalized = llm_extractor._normalise_llm_entity(entity, content, 0)
+                if normalized:
+                    normalized_entities.append(normalized)
+            
+            return normalized_entities
+            
+        except Exception as e:
+            logger.warning(f"Direct LLM call failed: {e}")
+            return []
 
 
     def _group_content_blocks(self, prepared_content: List[Dict[str, Any]]):
@@ -175,10 +469,10 @@ class DocumentMasker:
         self,
         group: Dict[str, Any],
         entities: Optional[List[Dict[str, Any]]],
-    ) -> Tuple[List[Dict[str, Any]], Dict[str, Dict[str, Any]], bool]:
+    ) -> Tuple[List[Dict[str, Any]], Dict[str, Dict[str, Any]]]:
         blocks = group.get('blocks', [])
         if not blocks:
-            return [], {}, False
+            return [], {}
 
         segments: List[Dict[str, Any]] = []
         offset = 0
@@ -197,14 +491,12 @@ class DocumentMasker:
             offset += len(content)
 
         if not segments:
-            return [], {}, False
+            return [], {}
 
         entities = entities or []
 
         masking_info: Dict[str, Dict[str, Any]] = {}
         entity_counters: defaultdict[str, int] = defaultdict(int)
-        mask_map_updated = False
-
         # 从后向前处理，避免索引受替换影响
         for entity in sorted(entities, key=lambda item: int(item.get('start', -1)), reverse=True):
             text = str(entity.get('text', '') or '')
@@ -220,12 +512,7 @@ class DocumentMasker:
             confidence = float(entity.get('confidence', 1.0))
             detected_by = entity.get('detected_by', 'unknown')
 
-            expected_token = self.data_masker._generate_masking_token(label, text)
-            token = self.data_masker._find_existing_masking_token(text)
-            if token != expected_token:
-                token = expected_token
-                self.data_masker.masking_map[text] = token
-                mask_map_updated = True
+            token = self.data_masker._generate_masking_token(label, text)
 
             first_segment = None
             first_local_start = 0
@@ -294,7 +581,7 @@ class DocumentMasker:
                 masking_info=list(masking_info.values()),
             )
 
-        return masked_items, masking_info, mask_map_updated
+        return masked_items, masking_info
 
 
     def _process_text_block(

@@ -239,6 +239,10 @@ class PDFGenerator(BaseDocumentGenerator):
                     if idx >= len(replacement):
                         break
                     ch = replacement[idx]
+                    if not isinstance(ch, str):
+                        ch = str(ch)
+                    if not ch.strip():
+                        ch = "*"
                     clipped = box & page.rect
                     if clipped.width <= 0 or clipped.height <= 0:
                         continue
@@ -257,13 +261,16 @@ class PDFGenerator(BaseDocumentGenerator):
                         continue
                     baseline_adjust = 0.12 if not use_char_meta else 0.08
                     baseline = inner.y1 - inner.height * baseline_adjust
-                    page.insert_text(
-                        (inner.x0, baseline),
-                        ch,
-                        fontsize=fontsize,
-                        fontname=font_name,
-                        color=(0, 0, 0),
-                    )
+                    try:
+                        page.insert_text(
+                            (inner.x0, baseline),
+                            ch,
+                            fontsize=fontsize,
+                            fontname=font_name,
+                            color=(0, 0, 0),
+                        )
+                    except ValueError as exc:
+                        logger.debug("Skipping insert_text for empty content at %s: %s", box, exc)
 
     def _apply_image_masks(self, doc: fitz.Document, image_masks: Dict[int, List[Dict[str, object]]]) -> None:
         for page_index, regions in image_masks.items():

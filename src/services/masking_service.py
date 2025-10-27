@@ -17,6 +17,7 @@ from src.data_masking.maskers.document_masker import DocumentMasker
 from src.doc_postprocess.core.output_manager import OutputManager
 from src.doc_postprocess.pdf.mask_mapper import apply_mask_regions
 from src.doc_preprocess.core.router import ProcessingRouter
+from src.utils.block_extractor import save_blocks_to_file, get_block_summary
 
 logger = logging.getLogger(__name__)
 
@@ -129,6 +130,9 @@ class MaskingService:
                     ),
                 )
 
+            # Extract and save parser blocks if requested
+            self._extract_parser_blocks_if_requested(parsed_document, file_id, masking_options)
+
             if request_logger:
                 request_logger.log_ai_masking("start")
 
@@ -193,115 +197,127 @@ class MaskingService:
     ) -> MaskingResult:
         """Convert parsed blocks to masking schema and run the masker."""
 
+        # Get processing method once
+        processing_method = parsed_document.document_info.get("processing_method", "unknown")
+        
         content_list = []
         for block in parsed_document.document_blocks:
             item = {
-                "type": block.block_type,
-                "content": block.content,
-                "level": block.level,
-                "processing_type": block.processing_type,
-                "block_id": block.block_id,
+                "content": block.content,  # 只需要内容来识别实体
+                "block_id": block.block_id,  # 需要ID来标识block
+                "processing_type": block.processing_type,  # 需要区分text/image处理
+                # 为postprocess准备的格式特定数据
+                "postprocess_data": self._prepare_postprocess_data(block, processing_method)
             }
-            if block.coordinates:
-                item["coordinates"] = block.coordinates
-            if block.metadata:
-                item["metadata"] = block.metadata
             content_list.append(item)
 
         _ = masking_options  # reserved for future use
-        mask_result = self.document_masker.mask_document(content_list)
+        entity_detection_result = self.document_masker.mask_document(content_list)
 
-        for entity_id, info in mask_result.get("masking_info", {}).items():
-            logger.info(
-                "masker.decided",
-                extra={"payload": {
-                    "entity_id": entity_id,
-                    "type": info.get("entity_type"),
-                    "block": info.get("block_id"),
-                    "original": info.get("original_text"),
-                    "masked": info.get("masked_text"),
-                    "confidence": info.get("confidence"),
-                }},
-            )
+        if not entity_detection_result.get("success", False):
+            raise MaskingServiceError(entity_detection_result.get("message", "实体检测失败"))
+
+        # 记录检测到的实体
+        content_with_entities = entity_detection_result.get("content_with_entities", [])
+        total_entities = entity_detection_result.get("total_entities", 0)
         
-        # print(mask_result)  
-        if not mask_result.get("success", False):
-            raise MaskingServiceError(mask_result.get("message", "脱敏处理失败"))
+        for item in content_with_entities:
+            block_id = item.get("block_id")
+            entities = item.get("detected_entities", [])
+            for entity in entities:
+                logger.info(
+                    "entity.detected",
+                    extra={"payload": {
+                        "block_id": block_id,
+                        "entity_type": entity.get("label"),
+                        "text": entity.get("text"),
+                        "start": entity.get("start"),
+                        "end": entity.get("end"),
+                        "confidence": entity.get("confidence"),
+                        "detected_by": entity.get("detected_by"),
+                    }},
+                )
+        
+        logger.info(f"实体检测完成，总共检测到 {total_entities} 个实体")
 
-        # 如果是DOCX文件，则准备DOCX原始文档的更新
-        if parsed_document.document_info.get("processing_method") == "docx":
-            self._prepare_docx_native_update(parsed_document, mask_result)
-        elif parsed_document.document_info.get("processing_method") == "pptx":
-            self._prepare_pptx_native_update(parsed_document, mask_result)
+        # TODO: DOCX和PPTX的特殊处理将在postprocess阶段实现
+        # if parsed_document.document_info.get("processing_method") == "docx":
+        #     self._prepare_docx_native_update(parsed_document, entity_detection_result)
+        # elif parsed_document.document_info.get("processing_method") == "pptx":
+        #     self._prepare_pptx_native_update(parsed_document, entity_detection_result)
 
-        block_entities: Dict[str, list] = {}
-        for entity_id, entity_info in mask_result.get("masking_info", {}).items():
-            block_id = entity_info.get("block_id")
-            block_entities.setdefault(block_id, []).append(entity_id)
-
+        # 构建新的返回结构：原始内容 + 检测到的实体
         masked_blocks = []
         masking_records = []
-
-        original_blocks = parsed_document.document_blocks
-        masked_content_list = mask_result.get("masked_content_list", [])
-
-        for index, masked_content in enumerate(masked_content_list):
-            try:
-                original_block = original_blocks[index]
-            except IndexError as exc:  # pragma: no cover - defensive programming
-                raise MaskingServiceError("脱敏结果与解析结果长度不匹配") from exc
-
-            entities = masked_content.get("entities", [])
+        
+        # 将content_with_entities转换为MaskedBlock格式
+        for item in content_with_entities:
+            block_id = item.get("block_id")
+            content = item.get("content")
+            processing_type = item.get("processing_type")
+            postprocess_data = item.get("postprocess_data", {})
+            detected_entities = item.get("detected_entities", [])
+            
+            # 找到对应的原始block
+            original_block = None
+            for block in parsed_document.document_blocks:
+                if block.block_id == block_id:
+                    original_block = block
+                    break
+            
+            if original_block is None:
+                continue
+                
+            # 创建MaskedBlock（保持原始内容，实体信息存储在recovery_data中）
             masked_block = MaskedBlock(
-                block_id=original_block.block_id,
+                block_id=block_id,
                 block_type=original_block.block_type,
-                processing_type=original_block.processing_type,
+                processing_type=processing_type,
                 coordinates=original_block.coordinates,
                 confidence=original_block.confidence,
                 metadata=original_block.metadata,
-                masked_content=masked_content.get("content", ""),
-                has_sensitive_data=bool(entities),
-                entities_in_block=block_entities.get(original_block.block_id, []),
-                original_content=original_block.content,
-                mask_regions=masked_content.get("mask_regions", []),
+                masked_content=content,  # 保持原始内容
+                mask_regions=[],  # 将在postprocess阶段生成
+                has_sensitive_data=len(detected_entities) > 0,
+                entities_in_block=[f"entity_{block_id}_{i}" for i in range(len(detected_entities))],
+                original_content=content,
+                recovery_data={"postprocess_data": postprocess_data, "detected_entities": detected_entities},
             )
             masked_blocks.append(masked_block)
+            
+            # 创建MaskingRecord
+            for i, entity in enumerate(detected_entities):
+                entity_id = f"entity_{block_id}_{i}"
+                masking_record = MaskingRecord(
+                    entity_id=entity_id,
+                    entity_type=entity.get("label", "unknown"),
+                    original_text=entity.get("text", ""),
+                    masked_text="***",  # 临时占位符，postprocess阶段会生成实际的mask
+                    position=(entity.get("start", 0), entity.get("end", 0)),
+                    confidence=entity.get("confidence", 1.0),
+                    block_id=block_id,
+                    processing_type=processing_type,
+                )
+                masking_records.append(masking_record)
 
-        apply_mask_regions(original_blocks, masked_blocks)
-
-        for entity_id, entity_info in mask_result.get("masking_info", {}).items():
-            record = MaskingRecord(
-                entity_id=entity_id,
-                entity_type=entity_info.get("entity_type", ""),
-                block_id=entity_info.get("block_id", ""),
-                original_text=entity_info.get("original_text", ""),
-                masked_text=entity_info.get("masked_text", ""),
-                confidence=entity_info.get("confidence", 1.0),
-                masking_rule=entity_info.get("masking_rule", "default"),
-            )
-            masking_records.append(record)
-
-        stats = {
-            "total_entities_found": mask_result.get("total_entities", 0),
-            "total_entities_masked": mask_result.get("total_entities", 0),
-            "entities_by_type": {},
-            "blocks_processed": len(content_list),
-            "blocks_modified": sum(1 for block in masked_blocks if block.has_sensitive_data),
-            "masking_duration": 0.0,
-        }
-
+        # 构建统计信息
+        entities_by_type = {}
         for record in masking_records:
             entity_type = record.entity_type or "unknown"
-            stats["entities_by_type"][entity_type] = (
-                stats["entities_by_type"].get(entity_type, 0) + 1
-            )
+            entities_by_type[entity_type] = entities_by_type.get(entity_type, 0) + 1
 
         return MaskingResult(
             success=True,
+            message="实体检测成功",
             masked_blocks=masked_blocks,
             masking_records=masking_records,
-            masking_stats=stats,
             document_info=parsed_document.document_info,
+            processing_stats={
+                "total_blocks": len(masked_blocks),
+                "total_entities": len(masking_records),
+                "blocks_with_sensitive_data": sum(1 for block in masked_blocks if block.has_sensitive_data),
+                "entities_by_type": entities_by_type,
+            },
         )
 
     def _prepare_docx_native_update(
@@ -470,3 +486,108 @@ class MaskingService:
 
         mime_type, _ = mimetypes.guess_type(str(output_path))
         return mime_type or "application/octet-stream"
+
+    def _extract_parser_blocks_if_requested(
+        self, 
+        parsed_document: ParsedDocument, 
+        file_id: str, 
+        masking_options: Dict[str, Any]
+    ) -> None:
+        """
+        Extract and save parser blocks information if requested in masking options
+        
+        Args:
+            parsed_document: The parsed document containing blocks
+            file_id: Unique identifier for the file
+            masking_options: Options that may include block extraction settings
+        """
+        try:
+            # Check if block extraction is requested
+            extract_blocks = masking_options.get("extract_parser_blocks", False)
+            if not extract_blocks:
+                return
+            
+            # Get extraction options
+            include_coordinates = masking_options.get("include_coordinates", True)
+            output_format = masking_options.get("blocks_format", "json")  # "json" or "txt"
+            max_content_length = masking_options.get("max_content_length")  # None = no limit
+            
+            # Use debug output directory for block files
+            blocks_output_dir = Path("data/debug/parser_blocks")
+            
+            # Save blocks to file
+            saved_file = save_blocks_to_file(
+                parsed_document=parsed_document,
+                output_path=blocks_output_dir,
+                file_id=file_id,
+                include_coordinates=include_coordinates,
+                format_type=output_format,
+                max_content_length=max_content_length
+            )
+            
+            if saved_file:
+                logger.info(f"Parser blocks saved to: {saved_file}")
+                
+                # Also log a summary
+                summary = get_block_summary(parsed_document)
+                logger.info(f"Block summary - Total: {summary['total_blocks']}, "
+                          f"Pages: {len(summary['pages'])}, "
+                          f"Types: {summary['block_types']}")
+            else:
+                logger.warning(f"Failed to save parser blocks for file_id: {file_id}")
+                
+        except Exception as e:
+            logger.error(f"Error extracting parser blocks: {e}")
+            # Don't raise - this is optional functionality
+
+    def _prepare_postprocess_data(self, block: DocumentBlock, processing_method: str) -> Dict[str, Any]:
+        """
+        Prepare format-specific data needed by postprocess generators
+        
+        Args:
+            block: The document block to prepare data for
+            processing_method: The processing method used (layout_pdf, docx, etc.)
+            
+        Returns:
+            Dictionary containing format-specific data for postprocess
+        """
+        if processing_method == "layout_pdf":
+            return {
+                "format_type": "pdf",
+                "spans": block.metadata.get("spans", []) if block.metadata else [],
+                "char_spans": block.metadata.get("char_spans", []) if block.metadata else [],
+                "coordinates": block.coordinates,
+                "page_index": block.metadata.get("page_index", 0) if block.metadata else 0,
+                "font_info": {
+                    "font_name": None,  # Will be extracted from spans during postprocess
+                    "font_size": None
+                }
+            }
+        elif processing_method == "docx":
+            return {
+                "format_type": "docx",
+                "run_index": block.metadata.get("run_index") if block.metadata else None,
+                "paragraph_index": block.metadata.get("paragraph_index") if block.metadata else None,
+                "container": block.metadata.get("container") if block.metadata else None
+            }
+        elif processing_method in ["paddle_ocr_image", "paddle_ocr"]:
+            return {
+                "format_type": "image_ocr",
+                "coordinates": block.coordinates,
+                "original_coordinates": block.metadata.get("original_coordinates") if block.metadata else None,
+                "ocr_segments": block.metadata.get("ocr_segments", []) if block.metadata else [],
+                "image_xref": block.metadata.get("image_xref") if block.metadata else None
+            }
+        elif processing_method == "pptx":
+            return {
+                "format_type": "pptx",
+                "run_index": block.metadata.get("run_index") if block.metadata else None,
+                "paragraph_index": block.metadata.get("paragraph_index") if block.metadata else None,
+                "container": block.metadata.get("container") if block.metadata else None
+            }
+        else:
+            return {
+                "format_type": "unknown",
+                "coordinates": block.coordinates,
+                "metadata": block.metadata
+            }
