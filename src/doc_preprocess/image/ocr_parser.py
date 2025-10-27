@@ -291,11 +291,28 @@ class PaddleOCRImageParser:
                                 # 根据内容特征判断块类型
                                 block_type = self._determine_block_type_from_content(text_content)
 
+                                # 为字符级别遮挡创建 ocr_segments（类似 PDF 内嵌图片）
+                                text_stripped = text_content.strip()
+                                ocr_segments = [{
+                                    "text": text_stripped,
+                                    "start": 0,
+                                    "end": len(text_stripped),
+                                    "confidence": float(confidence) if confidence else 0.9,
+                                    "pixel_bbox": [
+                                        bbox["x"],
+                                        bbox["y"],
+                                        bbox["x"] + bbox["width"],
+                                        bbox["y"] + bbox["height"]
+                                    ] if bbox else None,
+                                    "polygon": original_coordinates,
+                                    "block_id": f"image_block_{current_block_id}",
+                                }] if bbox else []
+                                
                                 block = DocumentBlock(
                                     block_id = f"image_block_{current_block_id}",
                                     block_type = block_type,
-                                    processing_type = "text",  # 图像OCR提取的都是文本
-                                    content = text_content.strip(),
+                                    processing_type = "image",  # 改为 "image" 以使用 OCR segment 逻辑
+                                    content = text_stripped,
                                     level=0,
                                     coordinates = bbox,
                                     confidence = float(confidence) if confidence else 0.9,
@@ -304,7 +321,8 @@ class PaddleOCRImageParser:
                                         "page_index": page_idx,
                                         "text_index": i,
                                         "original_coordinates": original_coordinates,
-                                        "image_file": os.path.basename(file_path)
+                                        "image_file": os.path.basename(file_path),
+                                        "ocr_segments": ocr_segments,  # 添加 ocr_segments
                                     }
                                 )
                                 document_blocks.append(block)

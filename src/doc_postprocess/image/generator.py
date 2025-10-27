@@ -261,33 +261,53 @@ class ImageGenerator(BaseDocumentGenerator):
         return None
 
     def _prepare_image_masking_data(self, masking_result: MaskingResult) -> list:
-        """准备图像遮挡数据"""
+        """准备图像遮挡数据（从 mask_regions 直接提取）"""
         print(f"🔄 准备图像遮挡数据...")
 
-        original_content_list = []
+        image_masking_items = []
+        
         for block in masking_result.masked_blocks:
-            content_item = {
-                "block_id": block.block_id,
-                "source_type": "image",
-                "content": block.original_content or ""
-            }
-
-            if hasattr(block, 'coordinates') and block.coordinates:
-                content_item["coordinates"] = block.coordinates
-
-            original_content_list.append(content_item)
-
-            content_preview = (block.original_content or "")[:50]
-            if len(content_preview) < len(block.original_content or ""):
-                content_preview += "..."
-            print(f"  🔍 恢复块 {block.block_id}: '{content_preview}'")
-
-        print(f"📄 恢复了 {len(original_content_list)} 个内容项，其中包含文本的: {sum(1 for item in original_content_list if item.get('content'))}")
-
-        return self.masking_converter.convert_masking_result_to_image_items(
-            masking_result,
-            original_content_list
-        )
+            # 检查是否有 mask_regions（新架构）
+            if block.mask_regions:
+                for region in block.mask_regions:
+                    if region.get("type") != "text":
+                        continue  # 只处理文本类型的遮挡
+                    
+                    # 从 mask_regions 提取遮挡信息
+                    bboxes = region.get("bboxes", [])
+                    if not bboxes:
+                        continue
+                    
+                    # 对于纯图片，每个 bbox 就是一个遮挡区域
+                    for bbox in bboxes:
+                        if len(bbox) != 4:
+                            continue
+                        
+                        x0, y0, x1, y1 = bbox
+                        masking_item = {
+                            "entity_id": f"{block.block_id}_{region.get('original', '')}",
+                            "entity_type": "text",  # 从 mask_regions 无法获取具体类型
+                            "original_text": region.get("original", ""),
+                            "masked_text": region.get("replacement", ""),
+                            "mask_coordinates": {
+                                "x": x0,
+                                "y": y0,
+                                "width": x1 - x0,
+                                "height": y1 - y0,
+                            },
+                            "full_line_text": block.original_content or "",
+                            "text_position": {"start": 0, "end": len(block.original_content or "")},
+                            "confidence": 1.0,
+                            "block_id": block.block_id,
+                            "mask_style": "blur",
+                            "use_precise_coordinates": True  # 标记：直接使用这些坐标，不要重新计算
+                        }
+                        image_masking_items.append(masking_item)
+                        
+                        print(f"  🎯 遮挡 '{region.get('original', '')[:20]}...' at ({x0:.0f}, {y0:.0f})")
+            
+        print(f"📄 准备了 {len(image_masking_items)} 个遮挡项目")
+        return image_masking_items
 
     def _clean_content(self, content: str) -> str:
         """清理内容"""

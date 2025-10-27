@@ -240,10 +240,11 @@ class MaskingService:
         
         logger.info(f"实体检测完成，总共检测到 {total_entities} 个实体")
 
-        # DOCX和PPTX需要生成遮挡后的文本内容
-        processing_method = parsed_document.document_info.get("processing_method")
-        if processing_method in ["docx", "pptx"]:
-            self._prepare_native_document_update(parsed_document, content_with_entities, processing_method)
+        # TODO: DOCX和PPTX的特殊处理将在postprocess阶段实现
+        # if parsed_document.document_info.get("processing_method") == "docx":
+        #     self._prepare_docx_native_update(parsed_document, entity_detection_result)
+        # elif parsed_document.document_info.get("processing_method") == "pptx":
+        #     self._prepare_pptx_native_update(parsed_document, entity_detection_result)
 
         # 构建新的返回结构：原始内容 + 检测到的实体
         masked_blocks = []
@@ -634,101 +635,52 @@ class MaskingService:
         
         return None, None
 
-    def _prepare_native_document_update(
+    def _prepare_docx_native_update(
         self,
         parsed_document: ParsedDocument,
-        content_with_entities: list[Dict[str, Any]],
-        processing_method: str
+        mask_result: Dict[str, Any],
     ) -> None:
-        """
-        为 DOCX/PPTX 准备遮挡后的文本内容
-        
-        Args:
-            parsed_document: 解析后的文档
-            content_with_entities: 包含检测到实体的内容列表
-            processing_method: 处理方法 (docx/pptx)
-        """
-        run_metadata = parsed_document.document_info.get(f"{processing_method}_runs", {})
-        
-        # 建立 block_id -> item 的映射
-        items_by_block: Dict[str, Dict[str, Any]] = {
+        """Collect masked text for DOCX runs so the native writer can update the original docx file."""
+
+        run_metadata = parsed_document.document_info.get("docx_runs", [])
+        masked_content_list = mask_result.get("masked_content_list", [])
+
+        docx_updates: list[Dict[str, Any]] = []
+
+        # 建立 block_id -> masked_item 的映射，避免索引错位
+        masked_by_block: Dict[str, Dict[str, Any]] = {
             item.get("block_id", ""): item
-            for item in content_with_entities
+            for item in masked_content_list
             if item.get("block_id")
         }
-        
-        updates: list[Dict[str, Any]] = []
-        
+
         for block in parsed_document.document_blocks:
             run_index = (block.metadata or {}).get("run_index")
             if run_index is None:
                 continue
-            
-            item = items_by_block.get(block.block_id)
-            if not item:
+
+            masked_item = masked_by_block.get(block.block_id)
+            if not masked_item:
                 continue
-            
-            # 获取原始内容和检测到的实体
-            original_content = item.get("content", "")
-            detected_entities = item.get("detected_entities", [])
-            
-            # 如果没有实体，跳过
-            if not detected_entities:
-                continue
-            
-            # 生成遮挡后的内容（替换实体为星号）
-            masked_content = self._apply_text_masking(original_content, detected_entities)
-            
-            # 验证 run_info 存在
+
             if isinstance(run_metadata, dict):
                 run_info = run_metadata.get(run_index)
             elif isinstance(run_metadata, list):
                 run_info = run_metadata[run_index] if run_index < len(run_metadata) else None
             else:
                 run_info = None
-            
+
             if not run_info:
                 continue
-            
-            updates.append({
-                "run_index": run_index,
-                "content": masked_content,
-            })
-        
-        parsed_document.document_info[f"{processing_method}_masked_content"] = updates
-        logger.info(f"为 {processing_method.upper()} 准备了 {len(updates)} 个文本更新")
-    
-    def _apply_text_masking(self, text: str, entities: list[Dict[str, Any]]) -> str:
-        """
-        对文本应用遮挡（替换实体为星号）
-        
-        Args:
-            text: 原始文本
-            entities: 检测到的实体列表
-        
-        Returns:
-            遮挡后的文本
-        """
-        if not entities:
-            return text
-        
-        # 按位置倒序排序，从后往前替换（避免位置偏移）
-        sorted_entities = sorted(entities, key=lambda e: e.get("start", 0), reverse=True)
-        
-        masked_text = text
-        for entity in sorted_entities:
-            start = entity.get("start", 0)
-            end = entity.get("end", 0)
-            original = entity.get("text", "")
-            
-            if start < 0 or end > len(masked_text) or start >= end:
-                continue
-            
-            # 生成星号替换
-            replacement = "*" * len(original)
-            masked_text = masked_text[:start] + replacement + masked_text[end:]
-        
-        return masked_text
+
+            docx_updates.append(
+                {
+                    "run_index": run_index,
+                    "content": masked_item.get("content", ""),
+                }
+            )
+
+        parsed_document.document_info["docx_masked_content"] = docx_updates
 
     def _prepare_pptx_native_update(
         self,
