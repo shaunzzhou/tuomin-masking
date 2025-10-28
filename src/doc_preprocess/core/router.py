@@ -6,7 +6,7 @@ import logging
 import os
 import tempfile
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import fitz  # PyMuPDF
 
@@ -360,6 +360,122 @@ class ProcessingRouter:
         average_confidence = total_confidence / len(valid_blocks) if valid_blocks else 0.0
         return full_text, segments, average_confidence
 
+    async def _augment_docx_image_blocks(
+        self,
+        parsed_document: ParsedDocument,
+        docx_images: Dict[str, Dict[str, Any]],
+    ) -> ParsedDocument:
+        if not parsed_document or not parsed_document.document_blocks:
+            return parsed_document
+        if not docx_images:
+            return parsed_document
+        if not self.paddle_ocr_image_parser.validate_config():
+            logger.info("PaddleOCR未配置，跳过DOCX图像OCR")
+            return parsed_document
+
+        ocr_cache: Dict[str, Dict[str, Any]] = {}
+
+        for block in parsed_document.document_blocks:
+            if block.processing_type != "image":
+                continue
+
+            metadata = block.metadata or {}
+            instance_id = metadata.get("image_instance_id")
+            if not instance_id:
+                continue
+
+            image_payload = docx_images.get(instance_id)
+            if not image_payload:
+                logger.debug("找不到DOCX图像数据 instance_id=%s", instance_id)
+                continue
+
+            cache_key = image_payload.get("rel_id") or instance_id
+            payload = ocr_cache.get(cache_key)
+            if payload is None:
+                payload = await self._run_docx_image_ocr(cache_key, image_payload)
+                ocr_cache[cache_key] = payload or {}
+
+            if not payload:
+                continue
+
+            updated_metadata = dict(metadata)
+            updated_metadata["ocr_text"] = payload["text"]
+            updated_metadata["ocr_segments"] = payload["segments"]
+            updated_metadata["ocr_source"] = payload["source"]
+            updated_metadata["ocr_confidence"] = payload["confidence"]
+            updated_metadata.setdefault("image_instance_id", instance_id)
+            updated_metadata.setdefault("image_rel_id", image_payload.get("rel_id"))
+            if payload.get("image_size"):
+                updated_metadata["ocr_image_size"] = payload["image_size"]
+
+            block.metadata = updated_metadata
+            block.content = payload["text"]
+            try:
+                block.confidence = max(float(block.confidence or 0.0), float(payload["confidence"]))
+            except (TypeError, ValueError):
+                block.confidence = payload["confidence"]
+
+        return parsed_document
+
+    async def _run_docx_image_ocr(
+        self,
+        cache_key: str,
+        image_payload: Dict[str, Any],
+    ) -> Optional[Dict[str, Any]]:
+        blob = image_payload.get("blob")
+        if not blob:
+            logger.debug("DOCX图像OCR跳过：缺少图像数据 cache_key=%s", cache_key)
+            return None
+
+        suffix = self._guess_docx_image_suffix(image_payload)
+        temp_file = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
+        try:
+            temp_file.write(blob)
+            temp_file.flush()
+        finally:
+            temp_file.close()
+
+        try:
+            ocr_result = await self.paddle_ocr_image_parser.parse_image(temp_file.name)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("DOCX图像OCR失败 cache_key=%s: %s", cache_key, exc)
+            return None
+        finally:
+            try:
+                os.unlink(temp_file.name)
+            except OSError:
+                logger.debug("临时DOCX OCR图像删除失败: %s", temp_file.name)
+
+        text_content, segments, avg_confidence = self._build_image_ocr_payload(ocr_result)
+        if not text_content.strip():
+            return None
+
+        return {
+            "text": text_content,
+            "segments": segments,
+            "confidence": avg_confidence,
+            "source": "paddle_ocr_image_api",
+        }
+
+    def _guess_docx_image_suffix(self, image_payload: Dict[str, Any]) -> str:
+        filename = image_payload.get("filename")
+        if filename:
+            suffix = Path(filename).suffix
+            if suffix:
+                return suffix if suffix.startswith(".") else f".{suffix}"
+
+        content_type = (image_payload.get("content_type") or "").lower()
+        mapping = {
+            "image/png": ".png",
+            "image/jpeg": ".jpg",
+            "image/jpg": ".jpg",
+            "image/gif": ".gif",
+            "image/bmp": ".bmp",
+            "image/tiff": ".tiff",
+            "image/webp": ".webp",
+        }
+        return mapping.get(content_type, ".png")
+
     def _layout_doc_has_image_text(self, parsed_document: ParsedDocument | None) -> bool:
         if not parsed_document or not parsed_document.document_blocks:
             return False
@@ -508,18 +624,56 @@ class ProcessingRouter:
             "docx_runs": run_metadata,
         }
 
+        docx_images: Dict[str, Dict[str, Any]] = {}
+        for image_index, image_info in enumerate(extraction.images):
+            docx_images[image_info.instance_id] = {
+                "rel_id": image_info.rel_id,
+                "content_type": image_info.content_type,
+                "blob": image_info.blob,
+                "container": image_info.container,
+                "metadata": image_info.metadata,
+                "filename": image_info.filename,
+            }
+
+            image_metadata = {
+                "container": image_info.container,
+                **image_info.metadata,
+                "image_rel_id": image_info.rel_id,
+                "image_instance_id": image_info.instance_id,
+                "source": "docx",
+            }
+
+            image_block = DocumentBlock(
+                block_id=f"docx_image_{image_index}",
+                block_type="image",
+                processing_type="image",
+                content="",
+                level=0,
+                confidence=1.0,
+                metadata=image_metadata,
+            )
+            document_blocks.append(image_block)
+
+        if docx_images:
+            document_info["docx_images"] = docx_images
+
         processing_stats = {
             "total_blocks": len(document_blocks),
             "text_extraction_confidence": 1.0
         }
 
-        return ParsedDocument(
+        parsed_document = ParsedDocument(
             success=True,
             document_blocks=document_blocks,
             document_info=document_info,
             processing_stats=processing_stats,
             warnings=[],
         )
+
+        if docx_images:
+            parsed_document = await self._augment_docx_image_blocks(parsed_document, docx_images)
+
+        return parsed_document
 
     async def _process_doc_file(self, file_path: str) -> ParsedDocument:
         """Convert legacy DOC files to DOCX before routing through the DOCX pipeline."""
@@ -686,4 +840,3 @@ class ProcessingRouter:
             return 0.0
         block_types = {block.block_type for block in blocks}
         return min(1.0, len(block_types) / 5)
-

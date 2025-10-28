@@ -3,10 +3,16 @@
 from __future__ import annotations
 
 import logging
+from io import BytesIO
 from pathlib import Path
+from typing import List, Tuple
 
 from src.core.schemas import MaskingResult
 from src.utils.office_converter import OfficeConversionError, convert_docx_to_doc
+try:
+    from PIL import Image
+except ImportError:  # pragma: no cover - optional dependency
+    Image = None
 
 logger = logging.getLogger(__name__)
 
@@ -20,6 +26,7 @@ class DocxNativeWriter:
 
     def write(self, masking_result: MaskingResult, file_id: str, original_filename: str = None) -> Path:
         self._apply_masked_content(masking_result)
+        self._apply_image_masks(masking_result)
 
         doc = masking_result.document_info.get("docx_document")
         if doc is None:
@@ -53,6 +60,8 @@ class DocxNativeWriter:
         masking_result.document_info.pop("docx_document", None)
         masking_result.document_info.pop("docx_runs", None)
         masking_result.document_info.pop("docx_masked_content", None)
+        masking_result.document_info.pop("docx_image_masks", None)
+        masking_result.document_info.pop("docx_images", None)
         masking_result.document_info["masked_docx_path"] = str(output_path)
         if legacy_output:
             masking_result.document_info["masked_doc_path"] = str(legacy_output)
@@ -70,14 +79,13 @@ class DocxNativeWriter:
 
         masked_items = masking_result.document_info.get("docx_masked_content")
         if not masked_items:
-            logger.warning("未找到DOCX脱敏内容，跳过写回")
+            logger.info("未找到DOCX文本脱敏内容，跳过写回")
             return
 
         for item in masked_items:
             run_index = item.get("run_index")
             new_text = item.get("content", "")
             run_info = extraction_runs.get(run_index)
-            print("[DEBUG] Applying to DOCX:", run_index, repr(new_text), repr(run_info.get("run").text))
             if not run_info:
                 logger.warning("无法写回DOCX运行: %s", run_index)
                 continue
@@ -88,3 +96,101 @@ class DocxNativeWriter:
                 continue
 
             run.text = new_text
+
+    def _apply_image_masks(self, masking_result: MaskingResult) -> None:
+        image_masks = masking_result.document_info.get("docx_image_masks")
+        if not image_masks:
+            return
+        if Image is None:
+            logger.warning("Pillow 未安装，无法应用DOCX图像遮挡")
+            return
+
+        doc = masking_result.document_info.get("docx_document")
+        if doc is None:
+            logger.warning("DOCX文档缺失，无法应用图像遮挡")
+            return
+
+        related_parts = getattr(doc.part, "related_parts", {})
+        applied = 0
+
+        for mask in image_masks:
+            rel_id = mask.get("rel_id")
+            if not rel_id:
+                continue
+            part = related_parts.get(rel_id)
+            if part is None:
+                logger.warning("找不到DOCX图像部件: %s", rel_id)
+                continue
+
+            blob = getattr(part, "blob", None)
+            if not blob:
+                continue
+
+            try:
+                image = Image.open(BytesIO(blob))
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("无法打开DOCX图像进行遮挡 (rel_id=%s): %s", rel_id, exc)
+                continue
+
+            bboxes = mask.get("pixel_bboxes", [])
+            if not bboxes:
+                continue
+
+            if image.mode not in {"RGB", "RGBA"}:
+                image = image.convert("RGBA")
+
+            image_changed = False
+
+            for bbox in bboxes:
+                if not bbox or len(bbox) != 4:
+                    continue
+                left, top, right, bottom = self._normalise_bbox(bbox, image.width, image.height)
+                if left >= right or top >= bottom:
+                    continue
+
+                region = image.crop((left, top, right, bottom))
+                down_w = max(1, region.width // 20)
+                down_h = max(1, region.height // 20)
+                mosaic = region.resize((down_w, down_h), Image.BILINEAR).resize(region.size, Image.NEAREST)
+                image.paste(mosaic, (left, top))
+                image_changed = True
+
+            if not image_changed:
+                continue
+
+            output = BytesIO()
+            image_format = image.format or self._guess_format_from_part(part)
+            try:
+                image.save(output, format=image_format)
+            except Exception:
+                image_format = "PNG"
+                output = BytesIO()
+                image.save(output, format=image_format)
+            part._blob = output.getvalue()
+            applied += 1
+
+        if applied:
+            logger.info("已对 %s 个 DOCX 图像应用遮挡", applied)
+        else:
+            logger.info("DOCX图像遮挡指令未应用任何修改")
+
+    def _guess_format_from_part(self, part) -> str:
+        content_type = getattr(part, "content_type", "") or ""
+        mapping = {
+            "image/png": "PNG",
+            "image/jpeg": "JPEG",
+            "image/jpg": "JPEG",
+            "image/gif": "GIF",
+            "image/bmp": "BMP",
+            "image/tiff": "TIFF",
+            "image/webp": "WEBP",
+        }
+        return mapping.get(content_type.lower(), "PNG")
+
+    def _normalise_bbox(self, bbox: List[float], width: int, height: int) -> Tuple[int, int, int, int]:
+        x0, y0, x1, y1 = bbox
+        left = max(0, min(int(round(x0)), width))
+        right = max(0, min(int(round(x1)), width))
+        top = max(0, min(int(round(y0)), height))
+        bottom = max(0, min(int(round(y1)), height))
+        return left, top, right, bottom
