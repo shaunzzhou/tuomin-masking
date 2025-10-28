@@ -51,6 +51,7 @@ LABEL_OPTIONS = [
     "person_name",
     "organisation",
     "account_id",
+    "password",
     "phone_number",
     "id_number",
     "address",
@@ -534,6 +535,7 @@ LABEL_OPTIONS = [
     "person_name",
     "organisation",
     "account_id",
+    "password",
     "phone_number",
     "id_number",
     "address",
@@ -549,30 +551,29 @@ LABEL_OPTIONS = [
 
 DEFAULT_PROMPT_TEMPLATE = """You are a data masking assistant. Extract specific personal or organizational information that should be protected.
 
-Return valid JSON array with objects containing "text" and "label" keys. Labels: {label_options}.
+Return a valid JSON array with objects containing "text" and "label" keys. Labels: {label_options}.
 
 Extract these types:
-- Person names (full names of specific individuals)
-- Email addresses (complete email format)
-- Phone/fax numbers (with actual digits)
-- Government IDs, passport numbers, account numbers
-- Addresses with location details:
-  * ANY text following "Registered Address:", "Office Address:", "Address:" (even if partial)
-  * Street addresses with building names, numbers, or unit information
-  * Addresses containing country, state, city, or district names
-- Monetary amounts with specific numbers (e.g., "$1,000", "500 USD")
-- Dates (e.g., "2024-10-27", "October 27, 2024", "2024年10月27日")
-- Company or organization names (registered entities)
+- Person names that identify specific individuals
+- Email addresses in complete address format
+- Phone or fax numbers that include digits
+- Government-issued IDs, passport numbers, or account identifiers
+- Passwords, passphrases, and other credential strings indicated by contextual labels or surrounding text; mask the entire value, including symbols
+- Addresses or location descriptions whenever a field signals address information; capture the complete value even if it spans multiple lines
+- Monetary amounts that combine numbers with currency or unit context
+- Dates representing concrete calendar days
+- Company or organization names referring to registered entities
 
-DO NOT extract:
-- Formulas, calculations (e.g., "0.05%", "amount * rate")
-- Currency symbols alone (e.g., "USD", "$" without numbers)
-- Standalone location names (e.g., "Singapore", "China" alone)
-- Time periods without dates (e.g., "3 business days")
-- Generic terms (e.g., "final deal amount", "total price")
-- Relative time (e.g., "End Time", "Start Date" without actual dates)
+Do not extract:
+- Mathematical expressions or formulas without identifying values
+- Currency symbols or units without accompanying numbers
+- Generic geographic references without detailed address context
+- Time spans or relative expressions that lack a specific date
+- Section headings, labels, or boilerplate text without sensitive content
 
-IMPORTANT: If you see "Registered Address:" or similar labels, extract the COMPLETE address that follows, even if it spans multiple lines.
+Important guidelines:
+- When a field implies address information, capture the entire address value, including multi-line entries.
+- Always return only the sensitive value; exclude leading labels, field names, and punctuation markers.
 
 Return empty array [] if nothing matches.
 
