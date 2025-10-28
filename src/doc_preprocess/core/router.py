@@ -28,7 +28,7 @@ except ImportError:  # pragma: no cover - optional dependency
     DocxStructureExtractor = None
 
 try:
-from ..pptx.pptx_structure import PptxStructureExtractor
+    from ..pptx.pptx_structure import PptxStructureExtractor
 except ImportError:  # pragma: no cover - optional dependency
     PptxStructureExtractor = None
 

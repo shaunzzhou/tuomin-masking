@@ -19,6 +19,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libxext6 \
     libxrender1 \
     libgl1 \
+    libreoffice \
   && rm -rf /var/lib/apt/lists/*
 
 RUN pip install --upgrade pip
