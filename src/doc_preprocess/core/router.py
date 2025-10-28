@@ -444,25 +444,28 @@ class ProcessingRouter:
 
         document_blocks: List[DocumentBlock] = []
         run_metadata: Dict[int, Dict[str, Any]] = {}
+
         for idx, run_slice in enumerate(extraction.runs):
-            text = run_slice.text or ""
-            if not text.strip():
-                continue
-
-            metadata = {
-                "container": run_slice.container,
-                **run_slice.metadata,
-                "run_index": idx,
-            }
-
             run_metadata[idx] = {
                 "run": run_slice.run,
                 "container": run_slice.container,
                 "metadata": run_slice.metadata,
             }
 
+        for block_index, block_slice in enumerate(extraction.blocks):
+            text = block_slice.text or ""
+            if not text.strip():
+                continue
+
+            metadata = {
+                "container": block_slice.container,
+                **block_slice.metadata,
+                "run_segments": [dict(segment) for segment in block_slice.run_segments],
+                "block_index": block_index,
+            }
+
             block = DocumentBlock(
-                block_id=f"docx_run_{idx}",
+                block_id=f"docx_block_{block_index}",
                 block_type="paragraph",
                 processing_type="text",
                 content=text,
@@ -471,6 +474,20 @@ class ProcessingRouter:
                 metadata=metadata,
             )
             document_blocks.append(block)
+            logger.debug(
+                "docx.preprocess.block",
+                extra={
+                    "payload": {
+                        "block_id": block.block_id,
+                        "container": metadata.get("container"),
+                        "run_indices": [
+                            segment.get("run_index") for segment in metadata.get("run_segments", [])
+                        ],
+                        "text_preview": text[:80],
+                        "text_length": len(text),
+                    }
+                },
+            )
 
         document_info = {
             "file_type": "docx",
@@ -516,26 +533,35 @@ class ProcessingRouter:
 
         document_blocks: List[DocumentBlock] = []
         run_metadata: Dict[int, Dict[str, Any]] = {}
+
         for idx, run_slice in enumerate(extraction.runs):
-            text_content = run_slice.text or ""
-            if not text_content.strip():
-                continue
-
-            metadata = {
-                "container": run_slice.container,
-                **run_slice.metadata,
-                "run_index": idx,
-            }
-
             run_metadata[idx] = {
                 "run": run_slice.run,
                 "container": run_slice.container,
                 "metadata": run_slice.metadata,
             }
 
-            block_type = "notes" if run_slice.container == "notes" else "paragraph"
+        for block_index, block_slice in enumerate(extraction.blocks):
+            text_content = block_slice.text or ""
+            if not text_content.strip():
+                continue
+
+            metadata = {
+                "container": block_slice.container,
+                **block_slice.metadata,
+                "run_segments": [dict(segment) for segment in block_slice.run_segments],
+                "block_index": block_index,
+            }
+
+            if block_slice.container == "notes":
+                block_type = "notes"
+            elif block_slice.container == "table_cell":
+                block_type = "table"
+            else:
+                block_type = "paragraph"
+
             block = DocumentBlock(
-                block_id=f"pptx_run_{idx}",
+                block_id=f"pptx_block_{block_index}",
                 block_type=block_type,
                 processing_type="text",
                 content=text_content,
@@ -544,6 +570,20 @@ class ProcessingRouter:
                 metadata=metadata,
             )
             document_blocks.append(block)
+            logger.debug(
+                "pptx.preprocess.block",
+                extra={
+                    "payload": {
+                        "block_id": block.block_id,
+                        "container": metadata.get("container"),
+                        "run_indices": [
+                            segment.get("run_index") for segment in metadata.get("run_segments", [])
+                        ],
+                        "text_preview": text_content[:80],
+                        "text_length": len(text_content),
+                    }
+                },
+            )
 
         document_info = {
             "file_type": "pptx",

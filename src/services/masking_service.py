@@ -690,8 +690,9 @@ class MaskingService:
         }
 
         for block in parsed_document.document_blocks:
-            run_index = (block.metadata or {}).get("run_index")
-            if run_index is None:
+            block_metadata = block.metadata or {}
+            run_segments: list[Dict[str, int]] = block_metadata.get("run_segments") or []
+            if not run_segments:
                 continue
 
             item = items_by_block.get(block.block_id)
@@ -709,22 +710,39 @@ class MaskingService:
             # 应用文本遮挡（替换实体为星号）
             masked_content = self._apply_text_masking(original_content, detected_entities)
 
-            if isinstance(run_metadata, dict):
-                run_info = run_metadata.get(run_index)
-            elif isinstance(run_metadata, list):
-                run_info = run_metadata[run_index] if run_index < len(run_metadata) else None
-            else:
-                run_info = None
+            for segment in run_segments:
+                run_index = segment.get("run_index")
+                if run_index is None:
+                    continue
 
-            if not run_info:
-                continue
+                start = segment.get("start", 0)
+                end = segment.get("end", start)
+                if start < 0 or end > len(masked_content) or start >= end:
+                    continue
 
-            docx_updates.append(
-                {
-                    "run_index": run_index,
-                    "content": masked_content,
-                }
-            )
+                if isinstance(run_metadata, dict):
+                    run_info = run_metadata.get(run_index)
+                elif isinstance(run_metadata, list):
+                    run_info = run_metadata[run_index] if run_index < len(run_metadata) else None
+                else:
+                    run_info = None
+
+                if not run_info:
+                    continue
+
+                new_text = masked_content[start:end]
+                run_obj = run_info.get("run")
+                original_run_text = run_obj.text if getattr(run_obj, "text", None) else ""
+
+                if new_text == original_run_text:
+                    continue
+
+                docx_updates.append(
+                    {
+                        "run_index": run_index,
+                        "content": new_text,
+                    }
+                )
 
         parsed_document.document_info["docx_masked_content"] = docx_updates
         logger.info(f"为 DOCX 准备了 {len(docx_updates)} 个文本更新")
@@ -749,8 +767,9 @@ class MaskingService:
         }
 
         for block in parsed_document.document_blocks:
-            run_index = (block.metadata or {}).get("run_index")
-            if run_index is None:
+            block_metadata = block.metadata or {}
+            run_segments: list[Dict[str, int]] = block_metadata.get("run_segments") or []
+            if not run_segments:
                 continue
 
             item = items_by_block.get(block.block_id)
@@ -768,20 +787,37 @@ class MaskingService:
             # 应用文本遮挡（替换实体为星号）
             masked_content = self._apply_text_masking(original_content, detected_entities)
 
-            if isinstance(run_metadata, dict):
-                run_info = run_metadata.get(run_index)
-            elif isinstance(run_metadata, list):
-                run_info = run_metadata[run_index] if run_index < len(run_metadata) else None
-            else:
-                run_info = None
+            for segment in run_segments:
+                run_index = segment.get("run_index")
+                if run_index is None:
+                    continue
 
-            if run_info is None:
-                continue
+                start = segment.get("start", 0)
+                end = segment.get("end", start)
+                if start < 0 or end > len(masked_content) or start >= end:
+                    continue
 
-            pptx_updates.append({
-                "run_index": run_index,
-                "content": masked_content,
-            })
+                if isinstance(run_metadata, dict):
+                    run_info = run_metadata.get(run_index)
+                elif isinstance(run_metadata, list):
+                    run_info = run_metadata[run_index] if run_index < len(run_metadata) else None
+                else:
+                    run_info = None
+
+                if not run_info:
+                    continue
+
+                new_text = masked_content[start:end]
+                run_obj = run_info.get("run")
+                original_run_text = run_obj.text if getattr(run_obj, "text", None) else ""
+
+                if new_text == original_run_text:
+                    continue
+
+                pptx_updates.append({
+                    "run_index": run_index,
+                    "content": new_text,
+                })
 
         parsed_document.document_info["pptx_masked_content"] = pptx_updates
         logger.info(f"为 PPTX 准备了 {len(pptx_updates)} 个文本更新")

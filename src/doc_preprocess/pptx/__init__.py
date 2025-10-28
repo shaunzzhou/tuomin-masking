@@ -1,4 +1,4 @@
-﻿"""Utilities for working with PPTX documents."""
+"""Utilities for working with PPTX documents."""
 
-from .pptx_structure import PptxExtractionResult, PptxRunSlice, PptxStructureExtractor  # noqa: F401
+from .pptx_structure import PptxExtractionResult, PptxRunSlice, PptxStructureExtractor, PptxTextBlock  # noqa: F401
 

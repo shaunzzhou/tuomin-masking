@@ -7,11 +7,15 @@ masking decisions back to the underlying python-docx runs.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 from docx import Document as load_docx
 from docx.document import Document as DocxDocument
 from docx.text.run import Run as DocxRun
+
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -38,12 +42,23 @@ class DocxRunSlice:
 
 
 @dataclass
+class DocxTextBlock:
+    """Aggregated textual block composed of one or more runs."""
+
+    text: str
+    container: str
+    metadata: Dict[str, int]
+    run_segments: List[Dict[str, int]]
+
+
+@dataclass
 class DocxExtractionResult:
     """Holds the results of extracting text runs from a DOCX document."""
 
     document: DocxDocument
     full_text: str
     runs: List[DocxRunSlice]
+    blocks: List[DocxTextBlock]
 
 
 class DocxStructureExtractor:
@@ -63,14 +78,16 @@ class DocxStructureExtractor:
 
         buffer_parts: List[str] = []
         slices: List[DocxRunSlice] = []
+        blocks: List[DocxTextBlock] = []
         current_offset = 0
 
         # Body paragraphs (outside tables)
         for para_index, paragraph in enumerate(document.paragraphs):
-            current_offset = self._append_runs(
+            current_offset = self._append_block(
                 paragraph.runs,
                 buffer_parts,
                 slices,
+                blocks,
                 current_offset,
                 container="body",
                 metadata={"paragraph_index": para_index},
@@ -82,6 +99,7 @@ class DocxStructureExtractor:
                 table,
                 buffer_parts,
                 slices,
+                blocks,
                 current_offset,
                 path=(table_index,),
                 metadata_prefix={},
@@ -93,6 +111,7 @@ class DocxStructureExtractor:
                 getattr(section, "header", None),
                 buffer_parts,
                 slices,
+                blocks,
                 current_offset,
                 container="header",
                 metadata_prefix={"section_index": section_index},
@@ -101,27 +120,38 @@ class DocxStructureExtractor:
                 getattr(section, "footer", None),
                 buffer_parts,
                 slices,
+                blocks,
                 current_offset,
                 container="footer",
                 metadata_prefix={"section_index": section_index},
             )
 
         full_text = "".join(buffer_parts)
-        return DocxExtractionResult(document=document, full_text=full_text, runs=slices)
+        return DocxExtractionResult(
+            document=document,
+            full_text=full_text,
+            runs=slices,
+            blocks=blocks,
+        )
 
     # ------------------------------------------------------------------
-    def _append_runs(
+    def _append_block(
         self,
         runs: Iterable[DocxRun],
         buffer_parts: List[str],
         slices: List[DocxRunSlice],
+        blocks: List[DocxTextBlock],
         offset: int,
         *,
         container: str,
         metadata: Dict[str, int],
     ) -> int:
-        """Append run text to the buffer and register mapping."""
-        for run_index, run in enumerate(runs):
+        """Aggregate runs into a logical text block and register mapping."""
+        block_segments: List[Dict[str, int]] = []
+        block_parts: List[str] = []
+        block_offset = 0
+
+        for run_position, run in enumerate(runs):
             text = run.text or ""
             if not text:
                 continue
@@ -138,10 +168,44 @@ class DocxStructureExtractor:
                     start=start,
                     end=end,
                     container=container,
-                    metadata={**metadata, "run_index": run_index},
+                    metadata={**metadata, "run_position": run_position},
                 )
             )
             offset = end
+            block_start = block_offset
+            block_end = block_start + text_length
+            block_segments.append(
+                {
+                    "run_index": len(slices) - 1,
+                    "start": block_start,
+                    "end": block_end,
+                }
+            )
+            block_parts.append(text)
+            block_offset = block_end
+
+        block_text = "".join(block_parts)
+        if block_text:
+            logger.debug(
+                "docx.block.aggregated",
+                extra={
+                    "payload": {
+                        "container": container,
+                        "metadata": metadata,
+                        "run_count": len(block_segments),
+                        "text_length": len(block_text),
+                    }
+                },
+            )
+            blocks.append(
+                DocxTextBlock(
+                    text=block_text,
+                    container=container,
+                    metadata=dict(metadata),
+                    run_segments=block_segments,
+                )
+            )
+
         return offset
 
     def _process_table(
@@ -149,6 +213,7 @@ class DocxStructureExtractor:
         table,
         buffer_parts: List[str],
         slices: List[DocxRunSlice],
+        blocks: List[DocxTextBlock],
         offset: int,
         *,
         path: Tuple[int, ...],
@@ -164,10 +229,11 @@ class DocxStructureExtractor:
                     "cell_index": cell_index,
                 }
                 for paragraph_index, paragraph in enumerate(cell.paragraphs):
-                    offset = self._append_runs(
+                    offset = self._append_block(
                         paragraph.runs,
                         buffer_parts,
                         slices,
+                        blocks,
                         offset,
                         container="table",
                         metadata={**meta, "paragraph_index": paragraph_index},
@@ -177,6 +243,7 @@ class DocxStructureExtractor:
                         nested,
                         buffer_parts,
                         slices,
+                        blocks,
                         offset,
                         path=path + (row_index, cell_index, nested_table_index),
                         metadata_prefix=meta,
@@ -188,6 +255,7 @@ class DocxStructureExtractor:
         part: Optional[Any],
         buffer_parts: List[str],
         slices: List[DocxRunSlice],
+        blocks: List[DocxTextBlock],
         offset: int,
         *,
         container: str,
@@ -197,10 +265,11 @@ class DocxStructureExtractor:
             return offset
 
         for paragraph_index, paragraph in enumerate(part.paragraphs):
-            offset = self._append_runs(
+            offset = self._append_block(
                 paragraph.runs,
                 buffer_parts,
                 slices,
+                blocks,
                 offset,
                 container=container,
                 metadata={**metadata_prefix, "paragraph_index": paragraph_index},
@@ -210,6 +279,7 @@ class DocxStructureExtractor:
                 table,
                 buffer_parts,
                 slices,
+                blocks,
                 offset,
                 path=(table_index,),
                 metadata_prefix=metadata_prefix,
