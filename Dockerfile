@@ -24,14 +24,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 RUN pip install --upgrade pip
 
-# Install Python dependencies (copy minimal metadata first to leverage caching)
-COPY pyproject.toml uv.lock ./
-COPY src ./src
-COPY app.py ./
-RUN pip install --no-cache-dir .
+# Install Python dependencies; cache the download wheel directory between builds
+COPY requirements.txt pyproject.toml uv.lock ./
+RUN --mount=type=cache,target=/root/.cache/pip pip install -r requirements.txt
 
-# Copy remaining application assets (templates, static files, etc.)
+# Copy application source
 COPY . .
+
+# Ensure in-repo modules are importable without installing the package
+ENV PYTHONPATH=/app
 
 EXPOSE 8000
 
