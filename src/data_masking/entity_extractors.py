@@ -56,6 +56,7 @@ LABEL_OPTIONS = [
     "address",
     "email",
     "amount",
+    "percentage",
     "date",
     "position",
     "relationship",
@@ -199,6 +200,45 @@ def _default_regex_patterns() -> List[RegexPattern]:
                 r"(?=$|[^0-9A-Za-z_])"
             ),
             description="Currency amounts with symbol",
+        ),
+        RegexPattern(
+            label="amount",
+            expression=(
+                r"(?:人民币|人民幣|金额(?:（大写）)?|金額(?:（大寫）)?|金额\(大写\)|大写金额)"
+                r"[：:\s]*"
+                r"([零壹贰叁肆伍陆柒捌玖拾佰仟万亿兆\s]+"
+                r"(?:[元圆圓块塊](?:[零壹贰叁肆伍陆柒捌玖拾佰仟角分厘毫\s]*)?)?)"
+                r"(?:整)?"
+            ),
+            group=1,
+            description="Chinese uppercase amounts following keywords",
+        ),
+        RegexPattern(
+            label="amount",
+            expression=(
+                r"("
+                r"[零壹贰叁肆伍陆柒捌玖拾佰仟万亿兆\s]+"
+                r"(?:[元圆圓块塊][零壹贰叁肆伍陆柒捌玖拾佰仟角分厘毫\s]*)"
+                r"|[零壹贰叁肆伍陆柒捌玖拾佰仟万亿兆\s]+[角分厘毫]"
+                r")"
+                r"(?:整)?"
+            ),
+            group=1,
+            description="Standalone Chinese uppercase amounts without keywords",
+        ),
+        RegexPattern(
+            label="percentage",
+            expression=(
+                r"(?<![\d０-９])"
+                r"("
+                r"[0-9０-９]+(?:[\.．][0-9０-９]+)?"
+                r"|"
+                r"[\.．][0-9０-９]+"
+                r")"
+                r"\s*%"
+            ),
+            group=1,
+            description="Numeric percentages retaining the percent sign",
         ),
         # Date patterns - comprehensive Chinese and English formats
         RegexPattern(
@@ -466,6 +506,7 @@ LABEL_OPTIONS = [
     "address",
     "email",
     "amount",
+    "percentage",
     "date",
     "position",
     "relationship",
