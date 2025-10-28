@@ -32,6 +32,7 @@ class FormatDetector:
             'png': OutputFormat.IMAGE,
             'tiff': OutputFormat.IMAGE,
             'pptx': OutputFormat.PPTX,
+            'ppt': OutputFormat.PPTX,
         }
 
     def detect_output_format(

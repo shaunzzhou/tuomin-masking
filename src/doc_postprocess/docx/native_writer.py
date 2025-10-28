@@ -6,6 +6,7 @@ import logging
 from pathlib import Path
 
 from src.core.schemas import MaskingResult
+from src.utils.office_converter import OfficeConversionError, convert_docx_to_doc
 
 logger = logging.getLogger(__name__)
 
@@ -35,11 +36,27 @@ class DocxNativeWriter:
         doc.save(output_path)
         logger.info(f"DOCX文件已保存: {output_path}")
 
+        legacy_output: Path | None = None
+        original_suffix = Path(original_filename).suffix.lower() if original_filename else ""
+        if original_suffix == ".doc":
+            legacy_candidate = output_path.with_suffix(".doc")
+            if legacy_candidate.exists():
+                legacy_candidate.unlink()
+            try:
+                legacy_output = convert_docx_to_doc(output_path, output_path.parent)
+                logger.info("已额外生成DOC格式输出: %s", legacy_output)
+            except OfficeConversionError as exc:
+                logger.warning("DOCX转换DOC失败，将回退为DOCX输出: %s", exc)
+                legacy_output = None
+
         # Remove the document object to avoid accidental serialization
         masking_result.document_info.pop("docx_document", None)
         masking_result.document_info.pop("docx_runs", None)
         masking_result.document_info.pop("docx_masked_content", None)
         masking_result.document_info["masked_docx_path"] = str(output_path)
+        if legacy_output:
+            masking_result.document_info["masked_doc_path"] = str(legacy_output)
+            output_path = legacy_output
 
         return output_path
 

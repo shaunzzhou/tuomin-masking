@@ -890,7 +890,9 @@ class MaskingService:
             "pdf": "application/pdf",
             "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             "word": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "doc": "application/msword",
             "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            "ppt": "application/vnd.ms-powerpoint",
             "markdown": "text/markdown; charset=utf-8",
         }
 

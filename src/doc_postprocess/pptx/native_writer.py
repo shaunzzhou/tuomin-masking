@@ -6,6 +6,7 @@ import logging
 from pathlib import Path
 
 from src.core.schemas import MaskingResult
+from src.utils.office_converter import OfficeConversionError, convert_pptx_to_ppt
 
 logger = logging.getLogger(__name__)
 
@@ -35,11 +36,27 @@ class PptxNativeWriter:
         presentation.save(output_path)
         logger.info("PPTX文件已保存: %s", output_path)
 
+        legacy_output: Path | None = None
+        original_suffix = Path(original_filename).suffix.lower() if original_filename else ""
+        if original_suffix == ".ppt":
+            legacy_candidate = output_path.with_suffix(".ppt")
+            if legacy_candidate.exists():
+                legacy_candidate.unlink()
+            try:
+                legacy_output = convert_pptx_to_ppt(output_path, output_path.parent)
+                logger.info("已额外生成PPT格式输出: %s", legacy_output)
+            except OfficeConversionError as exc:
+                logger.warning("PPTX转换PPT失败，将回退为PPTX输出: %s", exc)
+                legacy_output = None
+
         # Remove heavy python-pptx objects to avoid accidental serialization
         masking_result.document_info.pop("pptx_presentation", None)
         masking_result.document_info.pop("pptx_runs", None)
         masking_result.document_info.pop("pptx_masked_content", None)
         masking_result.document_info["masked_pptx_path"] = str(output_path)
+        if legacy_output:
+            masking_result.document_info["masked_ppt_path"] = str(legacy_output)
+            output_path = legacy_output
 
         return output_path
 

@@ -18,7 +18,18 @@ from src.dependencies import (
 from src.services.masking_service import MaskingService, MaskingServiceError
 
 logger = logging.getLogger(__name__)
-SUPPORTED_EXTENSIONS = {'.pdf', '.docx', '.pptx', '.jpg', '.jpeg', '.png', '.bmp', '.tiff'}
+SUPPORTED_EXTENSIONS = {
+    '.pdf',
+    '.docx',
+    '.doc',
+    '.pptx',
+    '.ppt',
+    '.jpg',
+    '.jpeg',
+    '.png',
+    '.bmp',
+    '.tiff',
+}
 
 # 创建Web路由器
 router = APIRouter(tags=["WebInterface"])
