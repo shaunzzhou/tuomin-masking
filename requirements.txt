@@ -12,6 +12,7 @@ aiofiles>=23.2.0
 PyMuPDF>=1.23.0
 pytesseract>=0.3.10
 Pillow>=10.0.0
+python-magic>=0.4.27
 
 # AI模型和NLP
 modelscope>=1.9.0
@@ -29,8 +30,11 @@ regex>=2023.8.8
 
 # 工具库
 python-dotenv>=1.0.0
+pydantic-settings>=2.0.3
 pydantic>=2.5.0
 httpx>=0.25.0
+prometheus-client>=0.17.1
+click>=8.1.0
 
 # 开发工具（可选）
 pytest>=7.4.0
