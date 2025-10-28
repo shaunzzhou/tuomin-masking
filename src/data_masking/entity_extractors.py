@@ -139,12 +139,45 @@ def _default_regex_patterns() -> List[RegexPattern]:
         RegexPattern(
             label="url",
             expression=(
-                r"((?:(?:https?|ftp)://|www\.)"
-                r"[A-Za-z0-9][A-Za-z0-9\-._~:/?#@!$&'()*+,=%]*"
-                r"[A-Za-z0-9/#])"
+                r"((https?://www\.)"
+                r"([A-Za-z0-9][A-Za-z0-9\-._~:/?#@!$&'()*+,=%]*"
+                r"[A-Za-z0-9/#]))"
             ),
-            group=1,
-            description="URLs with protocol or www prefix",
+            group=3,
+            description="HTTP(S) URLs retaining https://www. prefix",
+            flags=re.IGNORECASE,
+        ),
+        RegexPattern(
+            label="url",
+            expression=(
+                r"((https?://)(?!www\.)"
+                r"([A-Za-z0-9][A-Za-z0-9\-._~:/?#@!$&'()*+,=%]*"
+                r"[A-Za-z0-9/#]))"
+            ),
+            group=3,
+            description="HTTP(S) URLs retaining scheme prefix",
+            flags=re.IGNORECASE,
+        ),
+        RegexPattern(
+            label="url",
+            expression=(
+                r"(((?<!://)www\.)"
+                r"([A-Za-z0-9][A-Za-z0-9\-._~:/?#@!$&'()*+,=%]*"
+                r"[A-Za-z0-9/#]))"
+            ),
+            group=3,
+            description="Bare domains retaining www. prefix",
+            flags=re.IGNORECASE,
+        ),
+        RegexPattern(
+            label="url",
+            expression=(
+                r"((ftp://)"
+                r"([A-Za-z0-9][A-Za-z0-9\-._~:/?#@!$&'()*+,=%]*"
+                r"[A-Za-z0-9/#]))"
+            ),
+            group=3,
+            description="FTP URLs retaining scheme prefix",
             flags=re.IGNORECASE,
         ),
         RegexPattern(
