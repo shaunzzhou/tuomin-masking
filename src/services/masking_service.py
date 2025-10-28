@@ -16,6 +16,7 @@ from src.core.schemas import MaskedBlock, MaskingRecord, MaskingResult, ParsedDo
 from src.data_masking.maskers.document_masker import DocumentMasker
 from src.doc_postprocess.core.output_manager import OutputManager
 from src.doc_postprocess.pdf.mask_mapper import apply_mask_regions
+from src.doc_postprocess.docx.mask_mapper import build_docx_image_masks
 from src.doc_preprocess.core.router import ProcessingRouter
 from src.utils.block_extractor import save_blocks_to_file, get_block_summary
 
@@ -681,6 +682,7 @@ class MaskingService:
         content_list = content_with_entities.get("content_with_entities", [])
 
         docx_updates: list[Dict[str, Any]] = []
+        docx_image_masks: list[Dict[str, Any]] = []
 
         # 建立 block_id -> item 的映射
         items_by_block: Dict[str, Dict[str, Any]] = {
@@ -744,8 +746,47 @@ class MaskingService:
                     }
                 )
 
+        for block in parsed_document.document_blocks:
+            if block.processing_type != "image":
+                continue
+            metadata = block.metadata or {}
+            item = items_by_block.get(block.block_id)
+            if not item:
+                continue
+            detected_entities = item.get("detected_entities", [])
+            if not detected_entities:
+                continue
+            ocr_segments = metadata.get("ocr_segments") or []
+            if not ocr_segments:
+                continue
+            rel_id = metadata.get("image_rel_id") or metadata.get("image_instance_id")
+            if not rel_id:
+                continue
+
+            image_masks = build_docx_image_masks(
+                detected_entities,
+                ocr_segments,
+                self._calculate_text_position_ratio,
+            )
+            if not image_masks:
+                continue
+
+            docx_image_masks.append(
+                {
+                    "rel_id": metadata.get("image_rel_id"),
+                    "instance_id": metadata.get("image_instance_id"),
+                    "container": metadata.get("container"),
+                    "metadata": metadata,
+                    "pixel_bboxes": image_masks,
+                    "entities": detected_entities,
+                }
+            )
+
         parsed_document.document_info["docx_masked_content"] = docx_updates
         logger.info(f"为 DOCX 准备了 {len(docx_updates)} 个文本更新")
+        if docx_image_masks:
+            parsed_document.document_info["docx_image_masks"] = docx_image_masks
+            logger.info(f"为 DOCX 准备了 {len(docx_image_masks)} 个图像遮挡指令")
 
     def _prepare_pptx_native_update(
         self,

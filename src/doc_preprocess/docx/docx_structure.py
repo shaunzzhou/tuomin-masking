@@ -52,6 +52,19 @@ class DocxTextBlock:
 
 
 @dataclass
+class DocxImageInfo:
+    """Metadata for an inline DOCX image occurrence."""
+
+    instance_id: str
+    rel_id: str
+    container: str
+    metadata: Dict[str, int]
+    content_type: str
+    blob: bytes
+    filename: Optional[str] = None
+
+
+@dataclass
 class DocxExtractionResult:
     """Holds the results of extracting text runs from a DOCX document."""
 
@@ -59,6 +72,7 @@ class DocxExtractionResult:
     full_text: str
     runs: List[DocxRunSlice]
     blocks: List[DocxTextBlock]
+    images: List[DocxImageInfo]
 
 
 class DocxStructureExtractor:
@@ -79,6 +93,7 @@ class DocxStructureExtractor:
         buffer_parts: List[str] = []
         slices: List[DocxRunSlice] = []
         blocks: List[DocxTextBlock] = []
+        image_refs: List[Dict[str, Any]] = []
         current_offset = 0
 
         # Body paragraphs (outside tables)
@@ -88,6 +103,7 @@ class DocxStructureExtractor:
                 buffer_parts,
                 slices,
                 blocks,
+                image_refs,
                 current_offset,
                 container="body",
                 metadata={"paragraph_index": para_index},
@@ -100,6 +116,7 @@ class DocxStructureExtractor:
                 buffer_parts,
                 slices,
                 blocks,
+                image_refs,
                 current_offset,
                 path=(table_index,),
                 metadata_prefix={},
@@ -112,6 +129,7 @@ class DocxStructureExtractor:
                 buffer_parts,
                 slices,
                 blocks,
+                image_refs,
                 current_offset,
                 container="header",
                 metadata_prefix={"section_index": section_index},
@@ -121,18 +139,97 @@ class DocxStructureExtractor:
                 buffer_parts,
                 slices,
                 blocks,
+                image_refs,
                 current_offset,
                 container="footer",
                 metadata_prefix={"section_index": section_index},
             )
 
         full_text = "".join(buffer_parts)
+        images = self._build_image_infos(document, image_refs)
         return DocxExtractionResult(
             document=document,
             full_text=full_text,
             runs=slices,
             blocks=blocks,
+            images=images,
         )
+
+    def _extract_run_image_rel_ids(self, element: Any) -> List[str]:
+        rel_ids: List[str] = []
+        try:
+            for blip in element.iter(BLIP_TAG):
+                rel_id = blip.get(REL_EMBED_ATTR)
+                if rel_id:
+                    rel_ids.append(rel_id)
+        except AttributeError:
+            pass
+
+        try:
+            for image_data in element.iter(VML_IMAGE_TAG):
+                rel_id = image_data.get(REL_ID_ATTR)
+                if rel_id:
+                    rel_ids.append(rel_id)
+        except AttributeError:
+            pass
+
+        if len(rel_ids) > 1:
+            seen: set[str] = set()
+            unique: List[str] = []
+            for rel_id in rel_ids:
+                if rel_id in seen:
+                    continue
+                seen.add(rel_id)
+                unique.append(rel_id)
+            return unique
+        return rel_ids
+
+    def _build_image_infos(
+        self,
+        document: DocxDocument,
+        image_refs: List[Dict[str, Any]],
+    ) -> List[DocxImageInfo]:
+        images: List[DocxImageInfo] = []
+        if not image_refs:
+            return images
+
+        related_parts = getattr(document.part, "related_parts", {})
+
+        for index, image_ref in enumerate(image_refs):
+            rel_id = image_ref.get("rel_id")
+            if not rel_id:
+                continue
+            image_part = related_parts.get(rel_id)
+            if image_part is None:
+                logger.debug(
+                    "docx.image.missing_part",
+                    extra={"payload": {"rel_id": rel_id}},
+                )
+                continue
+
+            blob = getattr(image_part, "blob", None)
+            if not blob:
+                logger.debug(
+                    "docx.image.empty_blob",
+                    extra={"payload": {"rel_id": rel_id}},
+                )
+                continue
+
+            content_type = getattr(image_part, "content_type", "")
+            filename = getattr(image_part, "filename", None)
+
+            images.append(
+                DocxImageInfo(
+                    instance_id=f"{rel_id}_{index}",
+                    rel_id=rel_id,
+                    container=image_ref.get("container", ""),
+                    metadata=image_ref.get("metadata", {}),
+                    content_type=content_type or "",
+                    blob=blob,
+                    filename=filename,
+                )
+            )
+        return images
 
     # ------------------------------------------------------------------
     def _append_block(
@@ -141,6 +238,7 @@ class DocxStructureExtractor:
         buffer_parts: List[str],
         slices: List[DocxRunSlice],
         blocks: List[DocxTextBlock],
+        image_refs: List[Dict[str, Any]],
         offset: int,
         *,
         container: str,
@@ -152,6 +250,18 @@ class DocxStructureExtractor:
         block_offset = 0
 
         for run_position, run in enumerate(runs):
+            element = getattr(run, "_element", getattr(run, "element", None))
+            if element is not None:
+                rel_ids = self._extract_run_image_rel_ids(element)
+                for rel_id in rel_ids:
+                    image_refs.append(
+                        {
+                            "rel_id": rel_id,
+                            "container": container,
+                            "metadata": {**metadata, "run_position": run_position},
+                        }
+                    )
+
             text = run.text or ""
             if not text:
                 continue
@@ -214,6 +324,7 @@ class DocxStructureExtractor:
         buffer_parts: List[str],
         slices: List[DocxRunSlice],
         blocks: List[DocxTextBlock],
+        image_refs: List[Dict[str, Any]],
         offset: int,
         *,
         path: Tuple[int, ...],
@@ -234,6 +345,7 @@ class DocxStructureExtractor:
                         buffer_parts,
                         slices,
                         blocks,
+                        image_refs,
                         offset,
                         container="table",
                         metadata={**meta, "paragraph_index": paragraph_index},
@@ -244,6 +356,7 @@ class DocxStructureExtractor:
                         buffer_parts,
                         slices,
                         blocks,
+                        image_refs,
                         offset,
                         path=path + (row_index, cell_index, nested_table_index),
                         metadata_prefix=meta,
@@ -256,6 +369,7 @@ class DocxStructureExtractor:
         buffer_parts: List[str],
         slices: List[DocxRunSlice],
         blocks: List[DocxTextBlock],
+        image_refs: List[Dict[str, Any]],
         offset: int,
         *,
         container: str,
@@ -270,6 +384,7 @@ class DocxStructureExtractor:
                 buffer_parts,
                 slices,
                 blocks,
+                image_refs,
                 offset,
                 container=container,
                 metadata={**metadata_prefix, "paragraph_index": paragraph_index},
@@ -280,8 +395,16 @@ class DocxStructureExtractor:
                 buffer_parts,
                 slices,
                 blocks,
+                image_refs,
                 offset,
                 path=(table_index,),
                 metadata_prefix=metadata_prefix,
             )
         return offset
+DRAWING_NS = "http://schemas.openxmlformats.org/drawingml/2006/main"
+VML_NS = "urn:schemas-microsoft-com:vml"
+REL_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+BLIP_TAG = f"{{{DRAWING_NS}}}blip"
+VML_IMAGE_TAG = f"{{{VML_NS}}}imagedata"
+REL_EMBED_ATTR = f"{{{REL_NS}}}embed"
+REL_ID_ATTR = f"{{{REL_NS}}}id"
