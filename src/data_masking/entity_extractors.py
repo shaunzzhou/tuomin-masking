@@ -563,6 +563,8 @@ Extract these types:
 - Monetary amounts that combine numbers with currency or unit context
 - Dates representing concrete calendar days
 - Company or organization names referring to registered entities
+- Unique identifier strings that appear as numbered fields (e.g. document IDs, device IDs, any labeled “编号” fields); treat them as sensitive identifiers and mask the full value.
+
 
 Do not extract:
 - Mathematical expressions or formulas without identifying values
