@@ -17,6 +17,7 @@ from src.data_masking.maskers.document_masker import DocumentMasker
 from src.doc_postprocess.core.output_manager import OutputManager
 from src.doc_postprocess.pdf.mask_mapper import apply_mask_regions
 from src.doc_preprocess.core.router import ProcessingRouter
+from src.utils.block_extractor import save_blocks_to_file, get_block_summary
 
 logger = logging.getLogger(__name__)
 
@@ -129,6 +130,9 @@ class MaskingService:
                     ),
                 )
 
+            # Extract and save parser blocks if requested
+            self._extract_parser_blocks_if_requested(parsed_document, file_id, masking_options)
+
             if request_logger:
                 request_logger.log_ai_masking("start")
 
@@ -193,201 +197,630 @@ class MaskingService:
     ) -> MaskingResult:
         """Convert parsed blocks to masking schema and run the masker."""
 
+        # Get processing method once
+        processing_method = parsed_document.document_info.get("processing_method", "unknown")
+
         content_list = []
         for block in parsed_document.document_blocks:
             item = {
-                "type": block.block_type,
-                "content": block.content,
-                "level": block.level,
-                "processing_type": block.processing_type,
-                "block_id": block.block_id,
+                "content": block.content,  # 只需要内容来识别实体
+                "block_id": block.block_id,  # 需要ID来标识block
+                "processing_type": block.processing_type,  # 需要区分text/image处理
+                # 为postprocess准备的格式特定数据
+                "postprocess_data": self._prepare_postprocess_data(block, processing_method)
             }
-            if block.coordinates:
-                item["coordinates"] = block.coordinates
-            if block.metadata:
-                item["metadata"] = block.metadata
             content_list.append(item)
 
         _ = masking_options  # reserved for future use
-        mask_result = self.document_masker.mask_document(content_list)
+        entity_detection_result = self.document_masker.mask_document(content_list)
 
-        for entity_id, info in mask_result.get("masking_info", {}).items():
-            logger.info(
-                "masker.decided",
-                extra={"payload": {
-                    "entity_id": entity_id,
-                    "type": info.get("entity_type"),
-                    "block": info.get("block_id"),
-                    "original": info.get("original_text"),
-                    "masked": info.get("masked_text"),
-                    "confidence": info.get("confidence"),
-                }},
-            )
+        if not entity_detection_result.get("success", False):
+            raise MaskingServiceError(entity_detection_result.get("message", "实体检测失败"))
+
+        # 记录检测到的实体
+        content_with_entities = entity_detection_result.get("content_with_entities", [])
+        total_entities = entity_detection_result.get("total_entities", 0)
         
-        # print(mask_result)  
-        if not mask_result.get("success", False):
-            raise MaskingServiceError(mask_result.get("message", "脱敏处理失败"))
+        for item in content_with_entities:
+            block_id = item.get("block_id")
+            entities = item.get("detected_entities", [])
+            for entity in entities:
+                logger.info(
+                "entity.detected",
+                extra={"payload": {
+                        "block_id": block_id,
+                        "entity_type": entity.get("label"),
+                        "text": entity.get("text"),
+                        "start": entity.get("start"),
+                        "end": entity.get("end"),
+                        "confidence": entity.get("confidence"),
+                        "detected_by": entity.get("detected_by"),
+                    }},
+                )
+        
+        logger.info(f"实体检测完成，总共检测到 {total_entities} 个实体")
 
-        # 如果是DOCX文件，则准备DOCX原始文档的更新
-        if parsed_document.document_info.get("processing_method") == "docx":
-            self._prepare_docx_native_update(parsed_document, mask_result)
-        elif parsed_document.document_info.get("processing_method") == "pptx":
-            self._prepare_pptx_native_update(parsed_document, mask_result)
+        # DOCX和PPTX需要准备遮挡后的文本内容
+        processing_method = parsed_document.document_info.get("processing_method")
+        if processing_method == "docx":
+            self._prepare_docx_native_update(parsed_document, entity_detection_result)
+        elif processing_method == "pptx":
+            self._prepare_pptx_native_update(parsed_document, entity_detection_result)
 
-        block_entities: Dict[str, list] = {}
-        for entity_id, entity_info in mask_result.get("masking_info", {}).items():
-            block_id = entity_info.get("block_id")
-            block_entities.setdefault(block_id, []).append(entity_id)
-
+        # 构建新的返回结构：原始内容 + 检测到的实体
         masked_blocks = []
         masking_records = []
 
-        original_blocks = parsed_document.document_blocks
-        masked_content_list = mask_result.get("masked_content_list", [])
-
-        for index, masked_content in enumerate(masked_content_list):
-            try:
-                original_block = original_blocks[index]
-            except IndexError as exc:  # pragma: no cover - defensive programming
-                raise MaskingServiceError("脱敏结果与解析结果长度不匹配") from exc
-
-            entities = masked_content.get("entities", [])
+        # 将content_with_entities转换为MaskedBlock格式
+        for item in content_with_entities:
+            block_id = item.get("block_id")
+            content = item.get("content")
+            processing_type = item.get("processing_type")
+            postprocess_data = item.get("postprocess_data", {})
+            detected_entities = item.get("detected_entities", [])
+            
+            # 找到对应的原始block
+            original_block = None
+            for block in parsed_document.document_blocks:
+                if block.block_id == block_id:
+                    original_block = block
+                    break
+            
+            if original_block is None:
+                continue
+                
+            # 生成 mask_regions（从检测到的实体）
+            mask_regions = self._generate_mask_regions(
+                detected_entities=detected_entities,
+                original_block=original_block,
+                content=content,
+                processing_type=processing_type
+            )
+            
+            # 创建MaskedBlock（保持原始内容，实体信息存储在recovery_data中）
             masked_block = MaskedBlock(
-                block_id=original_block.block_id,
+                block_id=block_id,
                 block_type=original_block.block_type,
-                processing_type=original_block.processing_type,
+                processing_type=processing_type,
                 coordinates=original_block.coordinates,
                 confidence=original_block.confidence,
                 metadata=original_block.metadata,
-                masked_content=masked_content.get("content", ""),
-                has_sensitive_data=bool(entities),
-                entities_in_block=block_entities.get(original_block.block_id, []),
-                original_content=original_block.content,
-                mask_regions=masked_content.get("mask_regions", []),
+                masked_content=content,  # 保持原始内容
+                mask_regions=mask_regions,  # 从实体生成的坐标
+                has_sensitive_data=len(detected_entities) > 0,
+                entities_in_block=[f"entity_{block_id}_{i}" for i in range(len(detected_entities))],
+                original_content=content,
+                recovery_data={"postprocess_data": postprocess_data, "detected_entities": detected_entities},
             )
             masked_blocks.append(masked_block)
 
-        apply_mask_regions(original_blocks, masked_blocks)
-
-        for entity_id, entity_info in mask_result.get("masking_info", {}).items():
-            record = MaskingRecord(
+            # 创建MaskingRecord
+            for i, entity in enumerate(detected_entities):
+                entity_id = f"entity_{block_id}_{i}"
+                masking_record = MaskingRecord(
                 entity_id=entity_id,
-                entity_type=entity_info.get("entity_type", ""),
-                block_id=entity_info.get("block_id", ""),
-                original_text=entity_info.get("original_text", ""),
-                masked_text=entity_info.get("masked_text", ""),
-                confidence=entity_info.get("confidence", 1.0),
-                masking_rule=entity_info.get("masking_rule", "default"),
-            )
-            masking_records.append(record)
+                    entity_type=entity.get("label", "unknown"),
+                    block_id=block_id,
+                    original_text=entity.get("text", ""),
+                    masked_text="***",  # 临时占位符，postprocess阶段会生成实际的mask
+                    text_position={"start": entity.get("start", 0), "end": entity.get("end", 0)},
+                    confidence=entity.get("confidence", 1.0),
+                    masking_rule=entity.get("detected_by", "unknown"),
+                )
+                masking_records.append(masking_record)
 
-        stats = {
-            "total_entities_found": mask_result.get("total_entities", 0),
-            "total_entities_masked": mask_result.get("total_entities", 0),
-            "entities_by_type": {},
-            "blocks_processed": len(content_list),
-            "blocks_modified": sum(1 for block in masked_blocks if block.has_sensitive_data),
-            "masking_duration": 0.0,
-        }
-
+        # 构建统计信息
+        entities_by_type = {}
         for record in masking_records:
             entity_type = record.entity_type or "unknown"
-            stats["entities_by_type"][entity_type] = (
-                stats["entities_by_type"].get(entity_type, 0) + 1
-            )
+            entities_by_type[entity_type] = entities_by_type.get(entity_type, 0) + 1
 
         return MaskingResult(
             success=True,
             masked_blocks=masked_blocks,
             masking_records=masking_records,
-            masking_stats=stats,
             document_info=parsed_document.document_info,
+            masking_stats={
+                "total_blocks": len(masked_blocks),
+                "total_entities": len(masking_records),
+                "blocks_with_sensitive_data": sum(1 for block in masked_blocks if block.has_sensitive_data),
+                "entities_by_type": entities_by_type,
+            },
         )
 
+    def _generate_mask_regions(
+        self,
+        detected_entities: list[Dict[str, Any]],
+        original_block: Any,  # DocumentBlock
+        content: str,
+        processing_type: str
+    ) -> list[Dict[str, Any]]:
+        """
+        根据检测到的实体生成 mask_regions（坐标信息）
+        
+        Args:
+            detected_entities: 检测到的实体列表
+            original_block: 原始的 DocumentBlock
+            content: 文本内容
+            processing_type: 处理类型 (text/image)
+            
+        Returns:
+            mask_regions 列表
+        """
+        if not detected_entities:
+            return []
+        
+        metadata = original_block.metadata or {}
+        
+        # 获取页码
+        page_index = None
+        if original_block.coordinates:
+            page_index = original_block.coordinates.get("page")
+        if page_index is None:
+            page_index = metadata.get("page_index")
+        if page_index is None:
+            # DOCX/PPTX 不需要页码信息（它们直接修改文本内容，不生成 mask_regions）
+            # 只对 PDF/Image 格式打印调试信息
+            if processing_type in ["text", "image"]:
+                logger.debug(f"Block {original_block.block_id} (processing_type={processing_type}) 没有页码信息，无法生成 mask_regions")
+            return []
+        
+        # 根据 processing_type 选择不同的处理方式
+        if processing_type == "text":
+            # PDF 文本块：使用 spans/char_spans
+            return self._generate_mask_regions_for_text(
+                detected_entities, original_block, content, page_index, metadata
+            )
+        elif processing_type == "image":
+            # OCR 图片块：使用 ocr_segments
+            return self._generate_mask_regions_for_ocr(
+                detected_entities, original_block, content, page_index, metadata
+            )
+        else:
+            logger.debug(f"Block {original_block.block_id} 的 processing_type '{processing_type}' 不支持生成 mask_regions")
+            return []
+    
+    def _generate_mask_regions_for_text(
+        self,
+        detected_entities: list[Dict[str, Any]],
+        original_block: Any,
+        content: str,
+        page_index: int,
+        metadata: Dict[str, Any]
+    ) -> list[Dict[str, Any]]:
+        """为 PDF 文本块生成 mask_regions"""
+        spans = metadata.get("spans", [])
+        char_spans = metadata.get("char_spans")
+        
+        if not spans:
+            logger.debug(f"Block {original_block.block_id} 没有 spans 信息，无法生成 mask_regions")
+            return []
+        
+        mask_regions = []
+        
+        for entity in detected_entities:
+            start = entity.get("start", 0)
+            end = entity.get("end", 0)
+            original_text = entity.get("text", "")
+            
+            if not original_text or start >= end:
+                continue
+            
+            # 收集这个实体的 bboxes
+            bboxes = self._collect_bboxes_for_range(spans, start, end, char_spans)
+            
+            if not bboxes:
+                logger.debug(f"实体 '{original_text}' (pos {start}-{end}) 无法找到对应的 bbox")
+                continue
+            
+            # 获取字体信息
+            font_name, font_size = self._pick_span_font(spans, start, end)
+            if not font_size and bboxes:
+                height = bboxes[0][3] - bboxes[0][1]
+                font_size = max(height * 0.6, 6.0)
+            
+            # 生成替换文本（星号）
+            replacement = "*" * len(original_text)
+            
+            mask_regions.append({
+                "type": "text",
+                "page": page_index,
+                "bboxes": bboxes,
+                "original": original_text,
+                "replacement": replacement,
+                "font_name": font_name,
+                "font_size": font_size,
+            })
+        
+        logger.info(f"Block {original_block.block_id} 生成了 {len(mask_regions)} 个 mask_regions")
+        return mask_regions
+    
+    def _generate_mask_regions_for_ocr(
+        self,
+        detected_entities: list[Dict[str, Any]],
+        original_block: Any,
+        content: str,
+        page_index: int,
+        metadata: Dict[str, Any]
+    ) -> list[Dict[str, Any]]:
+        """为 OCR 图片块生成 mask_regions"""
+        ocr_segments = metadata.get("ocr_segments", [])
+        image_xref = metadata.get("image_xref")
+        
+        if not ocr_segments:
+            logger.debug(f"Block {original_block.block_id} 没有 ocr_segments 信息，无法生成 mask_regions")
+            return []
+        
+        # 检查是否有 image_xref（PDF 内嵌图片）
+        # 如果有，使用图片遮挡；如果没有，使用文本遮挡
+        use_image_masking = image_xref is not None
+        
+        mask_regions = []
+        
+        for entity in detected_entities:
+            start = entity.get("start", 0)
+            end = entity.get("end", 0)
+            original_text = entity.get("text", "")
+            
+            if not original_text or start >= end:
+                continue
+            
+            # 找到与这个实体位置重叠的 OCR segments，并裁剪 bbox 只覆盖实体部分
+            pixel_bboxes = []
+            for segment in ocr_segments:
+                seg_start = segment.get("start", 0)
+                seg_end = segment.get("end", 0)
+                seg_text = segment.get("text", "")
+                
+                # 检查是否有重叠
+                if seg_start < end and seg_end > start:
+                    pixel_bbox = segment.get("pixel_bbox")
+                    if not pixel_bbox or len(pixel_bbox) != 4:
+                        continue
+                    
+                    # 计算实体在这个 segment 中的相对位置（基于字符宽度加权）
+                    overlap_start = max(start, seg_start)
+                    overlap_end = min(end, seg_end)
+                    
+                    # 如果 segment 长度为 0，跳过
+                    if seg_start >= seg_end:
+                        continue
+                    
+                    # 计算加权位置比例
+                    start_ratio = self._calculate_text_position_ratio(seg_text, overlap_start - seg_start)
+                    end_ratio = self._calculate_text_position_ratio(seg_text, overlap_end - seg_start)
+                    
+                    # 裁剪 bbox（假设文本是从左到右排列）
+                    x0, y0, x1, y1 = pixel_bbox
+                    bbox_width = x1 - x0
+                    
+                    cropped_x0 = x0 + bbox_width * start_ratio
+                    cropped_x1 = x0 + bbox_width * end_ratio
+                    
+                    cropped_bbox = [cropped_x0, y0, cropped_x1, y1]
+                    pixel_bboxes.append(cropped_bbox)
+            
+            if not pixel_bboxes:
+                logger.debug(f"OCR实体 '{original_text}' (pos {start}-{end}) 无法找到对应的 bbox")
+                continue
+            
+            if use_image_masking:
+                # PDF 内嵌图片：使用图片遮挡（马赛克）
+                mask_regions.append({
+                    "type": "image",
+                    "page": page_index,
+                    "pixel_bboxes": pixel_bboxes,  # 注意是复数形式
+                    "image_xref": image_xref,
+                    "original": original_text,
+                })
+            else:
+                # 纯图片文件：使用文本遮挡（在图片坐标上绘制星号）
+                # 估算字体大小（从 bbox 高度）
+                font_size = None
+                if pixel_bboxes:
+                    height = pixel_bboxes[0][3] - pixel_bboxes[0][1]
+                    font_size = max(height * 0.6, 6.0)
+                
+                # 生成替换文本（星号）
+                replacement = "*" * len(original_text)
+                
+                mask_regions.append({
+                    "type": "text",
+                    "page": page_index,
+                    "bboxes": pixel_bboxes,  # PDF 坐标系统
+                    "original": original_text,
+                    "replacement": replacement,
+                    "font_name": None,  # OCR 没有字体信息
+                    "font_size": font_size,
+                })
+        
+        if use_image_masking:
+            logger.info(f"OCR Block {original_block.block_id} 生成了 {len(mask_regions)} 个图片 mask_regions (xref={image_xref})")
+        else:
+            logger.info(f"OCR Block {original_block.block_id} 生成了 {len(mask_regions)} 个文本 mask_regions")
+        
+        return mask_regions
+    
+    def _estimate_char_width(self, ch: str) -> float:
+        """估算字符的相对宽度"""
+        if '\u4e00' <= ch <= '\u9fff':  # 中文字符
+            return 1.0
+        elif ch.isalpha():  # 英文字母
+            if ch.isupper():
+                return 0.7
+            else:
+                return 0.6
+        elif ch.isdigit():  # 数字
+            return 0.6
+        elif ch in '@._-':  # 邮箱/网址常用符号
+            return 0.5
+        elif ch in ':：':  # 冒号
+            return 0.4
+        else:
+            return 0.5
+    
+    def _calculate_text_position_ratio(self, text: str, char_position: int) -> float:
+        """
+        基于字符宽度加权计算文本位置比例
+        
+        Args:
+            text: 完整文本
+            char_position: 字符位置（从 0 开始）
+        
+        Returns:
+            位置比例 (0.0 到 1.0)
+        """
+        if not text or char_position <= 0:
+            return 0.0
+        
+        if char_position >= len(text):
+            return 1.0
+        
+        # 计算总宽度和目标位置的宽度
+        total_width = sum(self._estimate_char_width(ch) for ch in text)
+        position_width = sum(self._estimate_char_width(ch) for ch in text[:char_position])
+        
+        if total_width <= 0:
+            return 0.0
+        
+        return position_width / total_width
+
+    def _collect_bboxes_for_range(
+        self,
+        spans: list[Dict[str, Any]],
+        start: int,
+        end: int,
+        char_spans: Optional[list[Dict[str, Any]]] = None
+    ) -> list[list[float]]:
+        """收集指定文本范围的 bounding boxes"""
+        bboxes = []
+        
+        if char_spans:
+            # 如果有字符级别的 spans，使用它们
+            for char_span in char_spans:
+                char_start = char_span.get("start", 0)
+                char_end = char_span.get("end", 0)
+                
+                # 检查是否有重叠
+                if char_start < end and char_end > start:
+                    bbox = char_span.get("bbox")
+                    if bbox and len(bbox) == 4:
+                        bboxes.append(bbox)
+        else:
+            # 否则使用普通的 spans
+            for span in spans:
+                span_start = span.get("start", 0)
+                span_end = span.get("end", 0)
+                
+                # 检查是否有重叠
+                if span_start < end and span_end > start:
+                    bbox = span.get("bbox")
+                    if bbox and len(bbox) == 4:
+                        bboxes.append(bbox)
+        
+        return bboxes
+
+    def _pick_span_font(
+        self,
+        spans: list[Dict[str, Any]],
+        start: int,
+        end: int
+    ) -> tuple[Optional[str], Optional[float]]:
+        """选择合适的字体信息"""
+        for span in spans:
+            span_start = span.get("start", 0)
+            span_end = span.get("end", 0)
+            
+            # 找到第一个重叠的 span
+            if span_start < end and span_end > start:
+                font_name = span.get("font")
+                font_size = span.get("size")
+                return font_name, font_size
+        
+        return None, None
+
+    def _apply_text_masking(self, text: str, entities: list[Dict[str, Any]]) -> str:
+        """
+        对文本应用遮挡（替换实体为星号）
+        
+        Args:
+            text: 原始文本
+            entities: 检测到的实体列表
+        
+        Returns:
+            遮挡后的文本
+        """
+        if not entities:
+            return text
+        
+        # 按位置倒序排序，避免替换时位置偏移
+        sorted_entities = sorted(entities, key=lambda e: e.get("start", 0), reverse=True)
+        
+        masked_text = text
+        for entity in sorted_entities:
+            start = entity.get("start", 0)
+            end = entity.get("end", 0)
+            original = entity.get("text", "")
+            
+            if start < 0 or end > len(masked_text) or start >= end:
+                continue
+            
+            replacement = "*" * len(original)
+            masked_text = masked_text[:start] + replacement + masked_text[end:]
+        
+        return masked_text
+    
     def _prepare_docx_native_update(
         self,
         parsed_document: ParsedDocument,
-        mask_result: Dict[str, Any],
+        content_with_entities: Dict[str, Any],
     ) -> None:
         """Collect masked text for DOCX runs so the native writer can update the original docx file."""
 
         run_metadata = parsed_document.document_info.get("docx_runs", [])
-        masked_content_list = mask_result.get("masked_content_list", [])
+        content_list = content_with_entities.get("content_with_entities", [])
 
         docx_updates: list[Dict[str, Any]] = []
 
-        # 建立 block_id -> masked_item 的映射，避免索引错位
-        masked_by_block: Dict[str, Dict[str, Any]] = {
+        # 建立 block_id -> item 的映射
+        items_by_block: Dict[str, Dict[str, Any]] = {
             item.get("block_id", ""): item
-            for item in masked_content_list
+            for item in content_list
             if item.get("block_id")
         }
 
         for block in parsed_document.document_blocks:
-            run_index = (block.metadata or {}).get("run_index")
-            if run_index is None:
+            block_metadata = block.metadata or {}
+            run_segments: list[Dict[str, int]] = block_metadata.get("run_segments") or []
+            if not run_segments:
                 continue
 
-            masked_item = masked_by_block.get(block.block_id)
-            if not masked_item:
+            item = items_by_block.get(block.block_id)
+            if not item:
                 continue
 
-            if isinstance(run_metadata, dict):
-                run_info = run_metadata.get(run_index)
-            elif isinstance(run_metadata, list):
-                run_info = run_metadata[run_index] if run_index < len(run_metadata) else None
-            else:
-                run_info = None
-
-            if not run_info:
+            # 获取原始内容和检测到的实体
+            original_content = item.get("content", "")
+            detected_entities = item.get("detected_entities", [])
+            
+            # 如果没有检测到实体，跳过
+            if not detected_entities:
                 continue
 
-            docx_updates.append(
-                {
-                    "run_index": run_index,
-                    "content": masked_item.get("content", ""),
-                }
-            )
+            # 应用文本遮挡（替换实体为星号）
+            masked_content = self._apply_text_masking(original_content, detected_entities)
+
+            for segment in run_segments:
+                run_index = segment.get("run_index")
+                if run_index is None:
+                    continue
+
+                start = segment.get("start", 0)
+                end = segment.get("end", start)
+                if start < 0 or end > len(masked_content) or start >= end:
+                    continue
+
+                if isinstance(run_metadata, dict):
+                    run_info = run_metadata.get(run_index)
+                elif isinstance(run_metadata, list):
+                    run_info = run_metadata[run_index] if run_index < len(run_metadata) else None
+                else:
+                    run_info = None
+
+                if not run_info:
+                    continue
+
+                new_text = masked_content[start:end]
+                run_obj = run_info.get("run")
+                original_run_text = run_obj.text if getattr(run_obj, "text", None) else ""
+
+                if new_text == original_run_text:
+                    continue
+
+                docx_updates.append(
+                    {
+                        "run_index": run_index,
+                        "content": new_text,
+                    }
+                )
 
         parsed_document.document_info["docx_masked_content"] = docx_updates
+        logger.info(f"为 DOCX 准备了 {len(docx_updates)} 个文本更新")
 
     def _prepare_pptx_native_update(
         self,
         parsed_document: ParsedDocument,
-        mask_result: Dict[str, Any],
+        content_with_entities: Dict[str, Any],
     ) -> None:
         """Collect masked text for PPTX runs so the native writer can update the original pptx file."""
 
         run_metadata = parsed_document.document_info.get("pptx_runs", {})
-        masked_content_list = mask_result.get("masked_content_list", [])
+        content_list = content_with_entities.get("content_with_entities", [])
 
         pptx_updates: list[Dict[str, Any]] = []
 
-        for index, masked_item in enumerate(masked_content_list):
-            if index >= len(parsed_document.document_blocks):
-                break
+        # 建立 block_id -> item 的映射
+        items_by_block: Dict[str, Dict[str, Any]] = {
+            item.get("block_id", ""): item
+            for item in content_list
+            if item.get("block_id")
+        }
 
-            block = parsed_document.document_blocks[index]
-            run_index = (block.metadata or {}).get("run_index")
-            if run_index is None:
+        for block in parsed_document.document_blocks:
+            block_metadata = block.metadata or {}
+            run_segments: list[Dict[str, int]] = block_metadata.get("run_segments") or []
+            if not run_segments:
                 continue
 
-            if isinstance(run_metadata, dict):
-                run_info = run_metadata.get(run_index)
-            elif isinstance(run_metadata, list):
-                run_info = run_metadata[run_index] if run_index < len(run_metadata) else None
-            else:
-                run_info = None
-
-            if run_info is None:
+            item = items_by_block.get(block.block_id)
+            if not item:
                 continue
 
-            pptx_updates.append({
-                "run_index": run_index,
-                "content": masked_item.get("content", ""),
-            })
+            # 获取原始内容和检测到的实体
+            original_content = item.get("content", "")
+            detected_entities = item.get("detected_entities", [])
+            
+            # 如果没有检测到实体，跳过
+            if not detected_entities:
+                continue
+
+            # 应用文本遮挡（替换实体为星号）
+            masked_content = self._apply_text_masking(original_content, detected_entities)
+
+            for segment in run_segments:
+                run_index = segment.get("run_index")
+                if run_index is None:
+                    continue
+
+                start = segment.get("start", 0)
+                end = segment.get("end", start)
+                if start < 0 or end > len(masked_content) or start >= end:
+                    continue
+
+                if isinstance(run_metadata, dict):
+                    run_info = run_metadata.get(run_index)
+                elif isinstance(run_metadata, list):
+                    run_info = run_metadata[run_index] if run_index < len(run_metadata) else None
+                else:
+                    run_info = None
+
+                if not run_info:
+                    continue
+
+                new_text = masked_content[start:end]
+                run_obj = run_info.get("run")
+                original_run_text = run_obj.text if getattr(run_obj, "text", None) else ""
+
+                if new_text == original_run_text:
+                    continue
+
+                pptx_updates.append({
+                    "run_index": run_index,
+                    "content": new_text,
+                })
 
         parsed_document.document_info["pptx_masked_content"] = pptx_updates
+        logger.info(f"为 PPTX 准备了 {len(pptx_updates)} 个文本更新")
 
     async def _build_output_details(
         self,
@@ -470,3 +903,108 @@ class MaskingService:
 
         mime_type, _ = mimetypes.guess_type(str(output_path))
         return mime_type or "application/octet-stream"
+
+    def _extract_parser_blocks_if_requested(
+        self, 
+        parsed_document: ParsedDocument, 
+        file_id: str, 
+        masking_options: Dict[str, Any]
+    ) -> None:
+        """
+        Extract and save parser blocks information if requested in masking options
+        
+        Args:
+            parsed_document: The parsed document containing blocks
+            file_id: Unique identifier for the file
+            masking_options: Options that may include block extraction settings
+        """
+        try:
+            # Check if block extraction is requested
+            extract_blocks = masking_options.get("extract_parser_blocks", False)
+            if not extract_blocks:
+                return
+            
+            # Get extraction options
+            include_coordinates = masking_options.get("include_coordinates", True)
+            output_format = masking_options.get("blocks_format", "json")  # "json" or "txt"
+            max_content_length = masking_options.get("max_content_length")  # None = no limit
+            
+            # Use debug output directory for block files
+            blocks_output_dir = Path("data/debug/parser_blocks")
+            
+            # Save blocks to file
+            saved_file = save_blocks_to_file(
+                parsed_document=parsed_document,
+                output_path=blocks_output_dir,
+                file_id=file_id,
+                include_coordinates=include_coordinates,
+                format_type=output_format,
+                max_content_length=max_content_length
+            )
+            
+            if saved_file:
+                logger.info(f"Parser blocks saved to: {saved_file}")
+                
+                # Also log a summary
+                summary = get_block_summary(parsed_document)
+                logger.info(f"Block summary - Total: {summary['total_blocks']}, "
+                          f"Pages: {len(summary['pages'])}, "
+                          f"Types: {summary['block_types']}")
+            else:
+                logger.warning(f"Failed to save parser blocks for file_id: {file_id}")
+                
+        except Exception as e:
+            logger.error(f"Error extracting parser blocks: {e}")
+            # Don't raise - this is optional functionality
+
+    def _prepare_postprocess_data(self, block: DocumentBlock, processing_method: str) -> Dict[str, Any]:
+        """
+        Prepare format-specific data needed by postprocess generators
+        
+        Args:
+            block: The document block to prepare data for
+            processing_method: The processing method used (layout_pdf, docx, etc.)
+            
+        Returns:
+            Dictionary containing format-specific data for postprocess
+        """
+        if processing_method == "layout_pdf":
+            return {
+                "format_type": "pdf",
+                "spans": block.metadata.get("spans", []) if block.metadata else [],
+                "char_spans": block.metadata.get("char_spans", []) if block.metadata else [],
+                "coordinates": block.coordinates,
+                "page_index": block.metadata.get("page_index", 0) if block.metadata else 0,
+                "font_info": {
+                    "font_name": None,  # Will be extracted from spans during postprocess
+                    "font_size": None
+                }
+            }
+        elif processing_method == "docx":
+            return {
+                "format_type": "docx",
+                "run_index": block.metadata.get("run_index") if block.metadata else None,
+                "paragraph_index": block.metadata.get("paragraph_index") if block.metadata else None,
+                "container": block.metadata.get("container") if block.metadata else None
+            }
+        elif processing_method in ["paddle_ocr_image", "paddle_ocr"]:
+            return {
+                "format_type": "image_ocr",
+                "coordinates": block.coordinates,
+                "original_coordinates": block.metadata.get("original_coordinates") if block.metadata else None,
+                "ocr_segments": block.metadata.get("ocr_segments", []) if block.metadata else [],
+                "image_xref": block.metadata.get("image_xref") if block.metadata else None
+            }
+        elif processing_method == "pptx":
+            return {
+                "format_type": "pptx",
+                "run_index": block.metadata.get("run_index") if block.metadata else None,
+                "paragraph_index": block.metadata.get("paragraph_index") if block.metadata else None,
+                "container": block.metadata.get("container") if block.metadata else None
+            }
+        else:
+            return {
+                "format_type": "unknown",
+                "coordinates": block.coordinates,
+                "metadata": block.metadata
+            }

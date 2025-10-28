@@ -87,21 +87,3 @@ class MaskingResultToImageConverter:
 
         print(f"转换完成:{len(image_masking_items)}个图像遮挡项目")
         return image_masking_items
-
-    def extract_image_blocks_from_content_list(self, content_list: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """
-        从content_list中提取图像相关的块
-
-        Args:
-            content_list: 原始内容列表
-
-        Returns:
-            List[Dict]: 图像相关的块
-        """
-        image_blocks = []
-        for item in content_list:
-            if item.get("source_type") == "image":
-                image_blocks.append(item)
-
-        print(f"提取到{len(image_blocks)}个图像块")
-        return image_blocks

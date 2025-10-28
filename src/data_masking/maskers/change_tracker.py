@@ -212,33 +212,6 @@ class MaskingChangeTracker:
             return [change for change in self.changes if change['document_name'] == document_name]
         return self.changes
 
-
-
-    def export_change_log(self, output_file: str = None) -> str:
-        """
-        导出更改日志
-
-        Args:
-            output_file: 输出文件路径
-
-        Returns:
-            导出文件路径
-        """
-        if not output_file:
-            output_file = f"masking_changes_export_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
-
-        try:
-            with open(output_file, 'w', encoding='utf-8') as f:
-                json.dump(self.changes, f, ensure_ascii=False, indent=2)
-
-            logger.info(f"更改日志已导出:{output_file}")
-            return output_file
-
-        except Exception as e:
-            logger.error(f"导出更改日志失败:{str(e)}")
-            raise
-
-
     if __name__ == "__main__":
         # 测试代码
         tracker = MaskingChangeTracker()

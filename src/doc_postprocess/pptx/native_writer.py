@@ -17,14 +17,21 @@ class PptxNativeWriter:
         self.output_dir = Path(output_base_dir)
         self.output_dir.mkdir(parents=True, exist_ok=True)
 
-    def write(self, masking_result: MaskingResult, file_id: str) -> Path:
+    def write(self, masking_result: MaskingResult, file_id: str, original_filename: str = None) -> Path:
         self._apply_masked_content(masking_result)
 
         presentation = masking_result.document_info.get("pptx_presentation")
         if presentation is None:
             raise ValueError("pptx_presentation missing from masking_result.document_info")
 
-        output_path = self.output_dir / f"{file_id}_masked.pptx"
+        # 使用原始文件名生成输出文件名
+        if original_filename:
+            stem = Path(original_filename).stem
+            output_filename = f"{stem}_masked.pptx"
+        else:
+            output_filename = f"{file_id}_masked.pptx"
+        
+        output_path = self.output_dir / output_filename
         presentation.save(output_path)
         logger.info("PPTX文件已保存: %s", output_path)
 

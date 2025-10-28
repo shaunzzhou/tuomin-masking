@@ -29,16 +29,33 @@ cp env.example .env
 
 ### 2. 启动服务
 ```bash
-# 推荐：使用脚本启动（含依赖检查与热重载）
+# 一步启动（自动创建虚拟环境、安装依赖、设置默认环境变量）
+./dev.sh
+
+# 或者使用已有脚本
 ./scripts/start.sh
 
-# 或直接运行 uvicorn
+# 亦可手动调用 uvicorn
 python -m uvicorn app:app --host 0.0.0.0 --port 8000 --reload
 ```
 
-> 如需在 CI/生产中显式调用工厂，可使用 `uv run uvicorn app:create_app --factory --host 0.0.0.0 --port 8000 --reload`。
+默认 `dev.sh` 会在 `.env` 缺省时注入 `API_KEYS=dev-local-key`，以便直接调用受保护的 `/mask` 接口。
 
 访问 `http://localhost:8000` 打开 Web UI，或调用 `http://localhost:8000/api/v1/mask` API。
+
+### 3. 终端快速验证
+```bash
+# 健康检查
+curl http://localhost:8000/health
+
+# 上传文档并下载脱敏结果（假设使用 dev.sh 默认 API key）
+curl -X POST http://localhost:8000/mask \
+     -H "Authorization: Bearer dev-local-key" \
+     -F file=@/path/to/sample.pdf \
+     -o masked.pdf -OJ
+```
+
+请求成功后，脱敏后的文件会存储在 `masked.pdf`，同时原始/产出文件也会保留在 `data/uploads` 与 `data/outputs` 目录。
 
 ## 项目结构
 ```

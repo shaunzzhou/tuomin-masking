@@ -83,7 +83,7 @@ class OutputManager:
                 masking_result.document_info.get('processing_method') == 'docx' and
                 masking_result.document_info.get('docx_document') is not None
             ):
-                native_path = self.docx_native_writer.write(masking_result, file_id)
+                native_path = self.docx_native_writer.write(masking_result, file_id, original_filename)
                 logger.info("使用DOCX原始文档作为输出")
                 return {
                     "masked_document": native_path.name,
@@ -97,7 +97,7 @@ class OutputManager:
                 masking_result.document_info.get('processing_method') == 'pptx' and
                 masking_result.document_info.get('pptx_presentation') is not None
             ):
-                native_path = self.pptx_native_writer.write(masking_result, file_id)
+                native_path = self.pptx_native_writer.write(masking_result, file_id, original_filename)
                 logger.info("使用PPTX原始文档作为输出")
                 return {
                     "masked_document": native_path.name,
@@ -172,9 +172,3 @@ class OutputManager:
             getattr(block, 'processing_type', 'text') == 'image'
             for block in masking_result.masked_blocks
         )
-
-
-
-    def get_supported_formats(self) -> list:
-        """获取支持的输出格式列表"""
-        return [fmt.value for fmt in OutputFormat]

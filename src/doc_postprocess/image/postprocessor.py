@@ -150,37 +150,12 @@ class ImageMaskGenerator:
                 "height": float(height)
             }
 
-            # 准备需要遮挡的实体列表
-            masked_entities = []
-            for item in items:
-                masked_entities.append({
-                    "original_text": item.get("original_text", ""),
-                    "entity_type": item.get("entity_type", "unknown")
-                })
-
-            # 使用字体度量计算精确坐标
-            character_coordinates = self.character_mapper.calculate_precise_coordinates_with_font(
-                full_line_text, line_bbox_dict, masked_entities
-            )
-
-            if character_coordinates:
-                print(f"🎯 使用字体度量计算字符级坐标: {len(character_coordinates)} 个")
-
-                # 应用字符级遮挡
-                for char_coord in character_coordinates:
-                    coords = char_coord["mask_coordinates"]
-                    x, y = coords["x"], coords["y"]
-                    width, height = coords["width"], coords["height"]
-
-                    result_image = self._apply_single_mask(
-                        result_image, x, y, width, height, default_style
-                    )
-
-                    print(f"    🎯 精确遮挡 '{char_coord['original_text']}' 在 ({x:.0f}, {y:.0f}) 尺寸 {width:.0f}×{height:.0f}")
-
-            else:
-                print("⚠️ 字符级坐标计算失败，回退到行级遮挡")
-                # 回退到行级遮挡
+            # 检查是否所有项目都标记为使用精确坐标
+            use_precise = all(item.get("use_precise_coordinates", False) for item in items)
+            
+            if use_precise:
+                # 直接使用提供的精确坐标（来自 mask_regions）
+                print(f"🎯 使用预计算的精确坐标: {len(items)} 个")
                 for item in items:
                     coords = item.get('mask_coordinates', {})
                     if coords:
@@ -189,42 +164,47 @@ class ImageMaskGenerator:
                         result_image = self._apply_single_mask(
                             result_image, x, y, width, height, default_style
                         )
+                        print(f"    🎯 精确遮挡 '{item.get('original_text', '')}' 在 ({x:.0f}, {y:.0f}) 尺寸 {width:.0f}×{height:.0f}")
+            else:
+                # 准备需要遮挡的实体列表
+                masked_entities = []
+                for item in items:
+                    masked_entities.append({
+                        "original_text": item.get("original_text", ""),
+                        "entity_type": item.get("entity_type", "unknown")
+                    })
 
-        return result_image
-
-    def _save_temp_image(self, image: Image.Image) -> str:
-        """保存临时图像文件用于PaddleOCR处理"""
-        import tempfile
-        import uuid
-
-        temp_dir = os.path.join("data", "temp")
-        os.makedirs(temp_dir, exist_ok = True)
-
-        temp_filename = f"temp_char_detection_{uuid.uuid4().hex[:8]}.png"
-        temp_path = os.path.join(temp_dir, temp_filename)
-
-        image.save(temp_path)
-        return temp_path
-
-    def _apply_fallback_line_masking(self,
-                                   image: Image.Image,
-                                   mask_items: List[Dict[str, Any]],
-                                   default_style: str) -> Image.Image:
-        """回退到行级遮挡的方法"""
-        result_image = image.copy()
-
-        print("🔄 执行行级遮挡（回退方案）")
-
-        for item in mask_items:
-            coords = item.get('mask_coordinates', {})
-            if coords:
-                x, y = coords.get('x', 0), coords.get('y', 0)
-                width, height = coords.get('width', 0), coords.get('height', 0)
-                result_image = self._apply_single_mask(
-                    result_image, x, y, width, height, default_style
+                # 使用字体度量计算精确坐标
+                character_coordinates = self.character_mapper.calculate_precise_coordinates_with_font(
+                    full_line_text, line_bbox_dict, masked_entities
                 )
 
-                print(f"  🎨 行级遮挡 '{item.get('original_text', '')}' 在 ({x:.0f}, {y:.0f}) 尺寸 {width:.0f}×{height:.0f}")
+                if character_coordinates:
+                    print(f"🎯 使用字体度量计算字符级坐标: {len(character_coordinates)} 个")
+
+                    # 应用字符级遮挡
+                    for char_coord in character_coordinates:
+                        coords = char_coord["mask_coordinates"]
+                        x, y = coords["x"], coords["y"]
+                        width, height = coords["width"], coords["height"]
+
+                        result_image = self._apply_single_mask(
+                            result_image, x, y, width, height, default_style
+                        )
+
+                        print(f"    🎯 精确遮挡 '{char_coord['original_text']}' 在 ({x:.0f}, {y:.0f}) 尺寸 {width:.0f}×{height:.0f}")
+
+                else:
+                    print("⚠️ 字符级坐标计算失败，回退到行级遮挡")
+                    # 回退到行级遮挡
+                    for item in items:
+                        coords = item.get('mask_coordinates', {})
+                        if coords:
+                            x, y = coords.get('x', 0), coords.get('y', 0)
+                            width, height = coords.get('width', 0), coords.get('height', 0)
+                            result_image = self._apply_single_mask(
+                                result_image, x, y, width, height, default_style
+                            )
 
         return result_image
 

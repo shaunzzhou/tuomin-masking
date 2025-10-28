@@ -76,3 +76,5 @@ debug_*.pptx
 *.tmp
 
 /data/
+
+data/debug/

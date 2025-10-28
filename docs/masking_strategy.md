@@ -83,7 +83,8 @@ OCR 文本
 - `MASKING_LLM_PROMPT`：自定义 prompt 模板，可覆盖默认中文指令。
 - 默认模板会将段落、段落编号和可选 label 集合一起传入 LLM，并要求返回纯 JSON 数组
   （包含 `text`、`label` 字段），如需自定义请确保同样的输出约束。
-- `MASKING_LLM_MAX_SEGMENT` / `MASKING_LLM_SEGMENT_OVERLAP`：控制文本分段长度与重叠字符数。
+- `MASKING_LLM_TEMPERATURE`：LLM 响应的温度参数（默认 0），控制输出的随机性。
+- `MASKING_LLM_MAX_LENGTH`：LLM 处理的最大文本长度（默认 4000），超过会被截断。
 - `MASKING_LLM_TIMEOUT`：HTTP 请求超时时间（秒）。
 - `MASKING_LLM_MAX_WORKERS`：并发调用 LLM 的最大线程数（默认 4），视模型限流情况调整。
 

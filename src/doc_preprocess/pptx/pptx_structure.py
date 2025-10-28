@@ -1,4 +1,4 @@
-﻿"""PPTX structure utilities for in-place masking pipeline.
+"""PPTX structure utilities for in-place masking pipeline.
 
 This module focuses on extracting text runs from a PPTX file while
 retaining slide, shape, and placeholder metadata so that downstream
@@ -7,10 +7,13 @@ masking logic can map updates back onto the python-pptx objects.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List
 
 from pptx import Presentation
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -26,22 +29,34 @@ class PptxRunSlice:
 
 
 @dataclass
+class PptxTextBlock:
+    """Aggregated textual block composed of one or more PPTX runs."""
+
+    text: str
+    container: str
+    metadata: Dict[str, Any]
+    run_segments: List[Dict[str, int]]
+
+
+@dataclass
 class PptxExtractionResult:
-    """Holds the python-pptx presentation and extracted runs."""
+    """Holds the python-pptx presentation, runs, and aggregated blocks."""
 
     presentation: Any
     full_text: str
     runs: List[PptxRunSlice]
+    blocks: List[PptxTextBlock]
 
 
 class PptxStructureExtractor:
-    """Extract text runs and metadata from a PPTX document."""
+    """Extract text runs, block groupings, and metadata from a PPTX document."""
 
     def extract(self, file_path: str) -> PptxExtractionResult:
         presentation = Presentation(file_path)
 
         buffer_parts: List[str] = []
         slices: List[PptxRunSlice] = []
+        blocks: List[PptxTextBlock] = []
         offset = 0
 
         for slide_index, slide in enumerate(presentation.slides):
@@ -50,6 +65,7 @@ class PptxStructureExtractor:
                 slide_index=slide_index,
                 buffer_parts=buffer_parts,
                 slices=slices,
+                blocks=blocks,
                 offset=offset,
             )
 
@@ -58,6 +74,7 @@ class PptxStructureExtractor:
             presentation=presentation,
             full_text=full_text,
             runs=slices,
+            blocks=blocks,
         )
 
     def _process_slide(
@@ -67,6 +84,7 @@ class PptxStructureExtractor:
         slide_index: int,
         buffer_parts: List[str],
         slices: List[PptxRunSlice],
+        blocks: List[PptxTextBlock],
         offset: int,
     ) -> int:
         for shape_index, shape in enumerate(getattr(slide, "shapes", [])):
@@ -84,6 +102,7 @@ class PptxStructureExtractor:
                         text_frame=text_frame,
                         buffer_parts=buffer_parts,
                         slices=slices,
+                        blocks=blocks,
                         offset=offset,
                         container="shape",
                         metadata_base=metadata_base,
@@ -96,6 +115,7 @@ class PptxStructureExtractor:
                         table=table,
                         buffer_parts=buffer_parts,
                         slices=slices,
+                        blocks=blocks,
                         offset=offset,
                         container="table_cell",
                         metadata_base=metadata_base,
@@ -109,6 +129,7 @@ class PptxStructureExtractor:
                     text_frame=text_frame,
                     buffer_parts=buffer_parts,
                     slices=slices,
+                    blocks=blocks,
                     offset=offset,
                     container="notes",
                     metadata_base={"slide_index": slide_index, "notes": True},
@@ -122,6 +143,7 @@ class PptxStructureExtractor:
         text_frame,
         buffer_parts: List[str],
         slices: List[PptxRunSlice],
+        blocks: List[PptxTextBlock],
         offset: int,
         container: str,
         metadata_base: Dict[str, Any],
@@ -131,10 +153,11 @@ class PptxStructureExtractor:
                 **metadata_base,
                 "paragraph_index": paragraph_index,
             }
-            offset = self._append_runs(
+            offset = self._append_block(
                 runs=getattr(paragraph, "runs", []),
                 buffer_parts=buffer_parts,
                 slices=slices,
+                blocks=blocks,
                 offset=offset,
                 container=container,
                 metadata=metadata,
@@ -147,6 +170,7 @@ class PptxStructureExtractor:
         table,
         buffer_parts: List[str],
         slices: List[PptxRunSlice],
+        blocks: List[PptxTextBlock],
         offset: int,
         container: str,
         metadata_base: Dict[str, Any],
@@ -164,23 +188,29 @@ class PptxStructureExtractor:
                         text_frame=text_frame,
                         buffer_parts=buffer_parts,
                         slices=slices,
+                        blocks=blocks,
                         offset=offset,
                         container=container,
                         metadata_base=metadata,
                     )
         return offset
 
-    def _append_runs(
+    def _append_block(
         self,
         *,
         runs: Iterable[Any],
         buffer_parts: List[str],
         slices: List[PptxRunSlice],
+        blocks: List[PptxTextBlock],
         offset: int,
         container: str,
         metadata: Dict[str, Any],
     ) -> int:
-        for run_index, run in enumerate(runs or []):
+        block_segments: List[Dict[str, int]] = []
+        block_parts: List[str] = []
+        block_offset = 0
+
+        for run_position, run in enumerate(runs or []):
             text = getattr(run, "text", "") or ""
             if not text:
                 continue
@@ -190,6 +220,7 @@ class PptxStructureExtractor:
             start = offset
             end = start + text_length
 
+            run_metadata = {**metadata, "run_position": run_position}
             slices.append(
                 PptxRunSlice(
                     run=run,
@@ -197,11 +228,49 @@ class PptxStructureExtractor:
                     start=start,
                     end=end,
                     container=container,
-                    metadata={**metadata, "run_index": run_index},
+                    metadata=run_metadata,
                 )
             )
-
             offset = end
+
+            segment = {
+                "run_index": len(slices) - 1,
+                "start": block_offset,
+                "end": block_offset + text_length,
+            }
+            block_segments.append(segment)
+            block_parts.append(text)
+            block_offset += text_length
+
+            hyperlink = getattr(run, "hyperlink", None)
+            if hyperlink and getattr(hyperlink, "address", None):
+                slices[-1].metadata = {
+                    **slices[-1].metadata,
+                    "hyperlink": hyperlink.address,
+                }
+
+        block_text = "".join(block_parts)
+        if block_text:
+            blocks.append(
+                PptxTextBlock(
+                    text=block_text,
+                    container=container,
+                    metadata=dict(metadata),
+                    run_segments=block_segments,
+                )
+            )
+            logger.debug(
+                "pptx.block.aggregated",
+                extra={
+                    "payload": {
+                        "container": container,
+                        "metadata": metadata,
+                        "run_count": len(block_segments),
+                        "text_length": len(block_text),
+                    }
+                },
+            )
+
         return offset
 
     def _get_shape_metadata(self, shape) -> Dict[str, Any]:

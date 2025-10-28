@@ -17,14 +17,21 @@ class DocxNativeWriter:
         self.output_dir = Path(output_base_dir)
         self.output_dir.mkdir(parents=True, exist_ok=True)
 
-    def write(self, masking_result: MaskingResult, file_id: str) -> Path:
+    def write(self, masking_result: MaskingResult, file_id: str, original_filename: str = None) -> Path:
         self._apply_masked_content(masking_result)
 
         doc = masking_result.document_info.get("docx_document")
         if doc is None:
             raise ValueError("docx_document missing from masking_result.document_info")
 
-        output_path = self.output_dir / f"{file_id}_masked.docx"
+        # 使用原始文件名生成输出文件名
+        if original_filename:
+            stem = Path(original_filename).stem
+            output_filename = f"{stem}_masked.docx"
+        else:
+            output_filename = f"{file_id}_masked.docx"
+        
+        output_path = self.output_dir / output_filename
         doc.save(output_path)
         logger.info(f"DOCX文件已保存: {output_path}")
 

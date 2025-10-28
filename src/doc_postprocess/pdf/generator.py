@@ -110,9 +110,24 @@ class PDFGenerator(BaseDocumentGenerator):
     def _can_apply_inline_pdf(self, masking_result: MaskingResult) -> bool:
         document_info = masking_result.document_info or {}
         original_pdf = document_info.get("original_pdf_path")
+        
+        logger.info("🔍 检查是否可以使用 inline redaction:")
+        logger.info("  - original_pdf_path: %s", original_pdf)
+        logger.info("  - PDF 文件存在: %s", original_pdf and Path(original_pdf).exists() if original_pdf else False)
+        
         if not original_pdf or not Path(original_pdf).exists():
+            logger.warning("❌ 没有原始 PDF 路径或文件不存在，将使用 ReportLab 重新排版")
             return False
-        return any(block.mask_regions for block in masking_result.masked_blocks)
+        
+        has_mask_regions = any(block.mask_regions for block in masking_result.masked_blocks)
+        logger.info("  - 有 mask_regions: %s", has_mask_regions)
+        
+        if not has_mask_regions:
+            logger.warning("❌ 没有 mask_regions，将使用 ReportLab 重新排版")
+            return False
+        
+        logger.info("✅ 可以使用 inline redaction (直接在原 PDF 上遮挡)")
+        return True
 
     def _generate_with_inline_redaction(self, masking_result: MaskingResult, output_path: Path) -> None:
         original_pdf = Path(masking_result.document_info["original_pdf_path"])
@@ -239,6 +254,10 @@ class PDFGenerator(BaseDocumentGenerator):
                     if idx >= len(replacement):
                         break
                     ch = replacement[idx]
+                    if not isinstance(ch, str):
+                        ch = str(ch)
+                    if not ch.strip():
+                        ch = "*"
                     clipped = box & page.rect
                     if clipped.width <= 0 or clipped.height <= 0:
                         continue
@@ -257,13 +276,16 @@ class PDFGenerator(BaseDocumentGenerator):
                         continue
                     baseline_adjust = 0.12 if not use_char_meta else 0.08
                     baseline = inner.y1 - inner.height * baseline_adjust
-                    page.insert_text(
-                        (inner.x0, baseline),
-                        ch,
-                        fontsize=fontsize,
-                        fontname=font_name,
-                        color=(0, 0, 0),
-                    )
+                    try:
+                        page.insert_text(
+                            (inner.x0, baseline),
+                            ch,
+                            fontsize=fontsize,
+                            fontname=font_name,
+                            color=(0, 0, 0),
+                        )
+                    except ValueError as exc:
+                        logger.debug("Skipping insert_text for empty content at %s: %s", box, exc)
 
     def _apply_image_masks(self, doc: fitz.Document, image_masks: Dict[int, List[Dict[str, object]]]) -> None:
         for page_index, regions in image_masks.items():

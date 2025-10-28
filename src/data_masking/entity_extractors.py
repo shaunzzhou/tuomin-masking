@@ -56,10 +56,12 @@ LABEL_OPTIONS = [
     "address",
     "email",
     "amount",
+    "date",
     "position",
     "relationship",
-    "other",
+    # "other",  # Removed: too ambiguous, causes over-classification
     "url",
+    "wallet_address",
 ]
 
 ADDRESS_TRIM_KEYWORDS: Tuple[str, ...] = (
@@ -198,22 +200,69 @@ def _default_regex_patterns() -> List[RegexPattern]:
             ),
             description="Currency amounts with symbol",
         ),
+        # Date patterns - comprehensive Chinese and English formats
         RegexPattern(
             label="date",
             expression=(
-                r"\b(?:20\d{2}|19\d{2})[-/.年](?:0?[1-9]|1[0-2])"
-                r"(?:[-/.月](?:0?[1-9]|[12]\d|3[01]))?(?:日)?\b"
+                # YYYY-MM-DD, YYYY/MM/DD, YYYY.MM.DD with optional separators
+                r"\b(?:20\d{2}|19\d{2})[-/.\s](?:0?[1-9]|1[0-2])[-/.\s](?:0?[1-9]|[12]\d|3[01])\b"
             ),
-            description="Dates in common numeric formats",
+            description="ISO date format YYYY-MM-DD",
+        ),
+        RegexPattern(
+            label="date",
+            expression=(
+                # DD-MM-YYYY, DD/MM/YYYY, DD.MM.YYYY
+                r"\b(?:0?[1-9]|[12]\d|3[01])[-/.\s](?:0?[1-9]|1[0-2])[-/.\s](?:20\d{2}|19\d{2})\b"
+            ),
+            description="European date format DD-MM-YYYY",
+        ),
+        RegexPattern(
+            label="date",
+            expression=(
+                # MM-DD-YYYY, MM/DD/YYYY, MM.DD.YYYY (American format)
+                r"\b(?:0?[1-9]|1[0-2])[-/.\s](?:0?[1-9]|[12]\d|3[01])[-/.\s](?:20\d{2}|19\d{2})\b"
+            ),
+            description="American date format MM-DD-YYYY",
+        ),
+        RegexPattern(
+            label="date",
+            expression=(
+                # Chinese format: 2024年10月27日
+                r"(?:20\d{2}|19\d{2})年(?:0?[1-9]|1[0-2])月(?:0?[1-9]|[12]\d|3[01])日"
+            ),
+            description="Chinese date format YYYY年MM月DD日",
+        ),
+        RegexPattern(
+            label="date",
+            expression=(
+                # Partial Chinese format: 2024年10月 (without day)
+                r"(?:20\d{2}|19\d{2})年(?:0?[1-9]|1[0-2])月"
+            ),
+            description="Chinese date format YYYY年MM月",
+        ),
+        RegexPattern(
+            label="date",
+            expression=(
+                # English month names: October 27, 2024 or 27 October 2024
+                r"\b(?:(?:0?[1-9]|[12]\d|3[01])\s+)?(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|"
+                r"Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"
+                r"\s+(?:0?[1-9]|[12]\d|3[01])?,?\s+(?:20\d{2}|19\d{2})\b"
+            ),
+            description="English date with month name",
+            flags=re.IGNORECASE,
+        ),
+        RegexPattern(
+            label="date",
+            expression=(
+                # Compact format: YYYYMMDD
+                r"\b(?:20\d{2}|19\d{2})(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\b"
+            ),
+            description="Compact date format YYYYMMDD",
         ),
         # Address & organisation --------------------------------------------
-        # RegexPattern(
-        #     label="address",
-        #     expression=r"(?:地址|住址|Address)[：:]?\s*([^\n，。,；;]+)",
-        #     group=1,
-        #     description="Address with keyword",
-        # ),
-
+        # Note: Address detection is handled by LLM for better accuracy with multi-line addresses
+        
         RegexPattern(
             label="person_name",
             expression=(
@@ -240,16 +289,42 @@ def _default_regex_patterns() -> List[RegexPattern]:
             group=1,
             description="Honorific followed by Western name",
         ),
+        
+        # Wallet addresses --------------------------------------------
         RegexPattern(
-            label="person_name",
-            expression=(
-                r"(?<![\w-])"
-                r"([A-Z][a-z]*(?:[-'][A-Za-z]+)*(?:\s+[A-Z][a-z]*(?:[-'][A-Za-z]+)*){1,3})"
-                r"(?:\s+(?:Jr\.|Sr\.|II|III|IV|V))?"
-                r"(?!\s+(?:Limited|Ltd|Inc|Corp|Corporation|Company|Group|Holding|Holdings|University|College|Hospital|Bank|Committee|Report|Summary|Agreement|Contract)\b)"
-            ),
-            group=1,
-            description="Standalone Western-style personal names",
+            label="wallet_address",
+            expression=r"\b(?:0x[a-fA-F0-9]{40})\b",
+            description="Ethereum address (0x + 40 hex chars)",
+        ),
+        RegexPattern(
+            label="wallet_address",
+            expression=r"\b(?:[13][a-km-zA-HJ-NP-Z1-9]{25,34})\b",
+            description="Bitcoin P2PKH/P2SH address (Base58, starts with 1 or 3)",
+        ),
+        RegexPattern(
+            label="wallet_address",
+            expression=r"\b(?:bc1[a-z0-9]{39,59})\b",
+            description="Bitcoin Bech32 address (starts with bc1)",
+        ),
+        RegexPattern(
+            label="wallet_address",
+            expression=r"\b(?:T[A-Za-z1-9]{33})\b",
+            description="TRON address (starts with T, 34 chars)",
+        ),
+        RegexPattern(
+            label="wallet_address",
+            expression=r"\b(?:r[a-km-zA-HJ-NP-Z1-9]{32,34})\b",
+            description="Ripple (XRP) address (Base58, starts with r, typically 33-34 chars)",
+        ),
+        RegexPattern(
+            label="wallet_address",
+            expression=r"\b(?:L[a-km-zA-HJ-NP-Z1-9]{26,33})\b",
+            description="Litecoin address (starts with L)",
+        ),
+        RegexPattern(
+            label="wallet_address",
+            expression=r"\b(?:bnb1[a-z0-9]{38})\b",
+            description="Binance Chain address (starts with bnb1)",
         ),
     ]
 
@@ -323,13 +398,21 @@ class RegexEntityExtractor:
                         end -= trimmed_chars
                         if end <= start:
                             continue
-                    elif pattern_cfg.label == "person_name":
-                        if not self._looks_like_person_name(entity_text):
-                            continue
 
                     key = (start, end, entity_text)
-                    print(
-                        f"[RegexEntityExtractor] match label={pattern_cfg.label} text={entity_text!r} span=({start},{end})"
+                    # 添加结构化日志
+                    logger.debug(
+                        "regex.entity",
+                        extra={
+                            "payload": {
+                                "label": pattern_cfg.label,
+                                "text": entity_text,
+                                "start": start,
+                                "end": end,
+                                "confidence": pattern_cfg.confidence,
+                                "pattern": pattern_cfg.expression,
+                            }
+                        },
                     )
                     if key in seen:
                         continue
@@ -367,86 +450,6 @@ class RegexEntityExtractor:
         trimmed = len(value) - len(cleaned)
         return cleaned, trimmed
 
-    def _looks_like_person_name(self, value: str) -> bool:
-        if not value:
-            return False
-
-        value = value.strip()
-        if not value:
-            return False
-
-        # Chinese names consisting of 2-4 characters
-        if re.fullmatch(r"[\u4e00-\u9fa5]{2,4}", value):
-            return True
-
-        suffixes = {"Jr", "Jr.", "Sr", "Sr.", "II", "III", "IV", "V"}
-        tokens = [token for token in re.split(r"\s+", value) if token]
-        if not tokens:
-            return False
-
-        cleaned_tokens: List[str] = []
-        for token in tokens:
-            candidate = token.strip(",.;:()[]{}<>\"'")
-            if not candidate:
-                continue
-            if candidate in suffixes:
-                continue
-            cleaned_tokens.append(candidate)
-
-        if len(cleaned_tokens) < 2 or len(cleaned_tokens) > 4:
-            return False
-
-        stopwords = {
-            "annual",
-            "report",
-            "summary",
-            "statement",
-            "balance",
-            "sheet",
-            "income",
-            "project",
-            "plan",
-            "company",
-            "limited",
-            "ltd",
-            "inc",
-            "corp",
-            "corporation",
-            "group",
-            "holding",
-            "holdings",
-            "meeting",
-            "minutes",
-            "committee",
-            "agreement",
-            "contract",
-            "policy",
-            "schedule",
-            "agenda",
-            "department",
-            "university",
-            "college",
-            "hospital",
-            "bank",
-            "branch",
-            "headquarters",
-            "office",
-        }
-
-        if any(token.lower() in stopwords for token in cleaned_tokens):
-            return False
-
-        has_alpha_component = False
-        for token in cleaned_tokens:
-            if re.fullmatch(r"[A-Z][a-z]*(?:[-'][A-Za-z]+)*", token):
-                if len(token) > 1:
-                    has_alpha_component = True
-                continue
-            if re.fullmatch(r"[A-Z]\.", token):
-                continue
-            return False
-
-        return has_alpha_component
 
 
 # ---------------------------------------------------------------------------
@@ -463,34 +466,41 @@ LABEL_OPTIONS = [
     "address",
     "email",
     "amount",
+    "date",
     "position",
     "relationship",
-    "other",
+    # "other",  # Removed: too ambiguous, causes over-classification
     "url",
 ]
 
-DEFAULT_PROMPT_TEMPLATE = """You are a data masking assistant. Given the text segment below, identify every span that contains sensitive personal or organisational information.
-Return the results as a compact JSON array. Each element must be an object with the keys "text" and "label". The "label" must be chosen from: {label_options}. Use "other" only when nothing else fits.
+DEFAULT_PROMPT_TEMPLATE = """You are a data masking assistant. Extract specific personal or organizational information that should be protected.
 
-Output requirements:
-- Return valid JSON only. No explanations, markdown or code fences.
-- Preserve the exact text span (do not normalise or trim characters).
-- Include every occurrence, even if the same value appears multiple times.
-- Provide character offsets only if you are certain; otherwise omit them.
+Return valid JSON array with objects containing "text" and "label" keys. Labels: {label_options}.
 
-Always capture the following categories:
-- Personal names (Western, Chinese, or other scripts), even without nearby titles.
-- URLs, including http/https/ftp schemes or www-prefixed links.
-- Contact details such as emails, phone numbers, fax numbers, and messaging IDs.
-- Identification numbers (government IDs, passport numbers, bank cards, account numbers).
-- Physical or mailing addresses.
-- Financial figures, salaries, invoices, or monetary amounts tied to people or organisations.
-- Job titles, roles, or relationships tied to individuals.
+Extract these types:
+- Person names (full names of specific individuals)
+- Email addresses (complete email format)
+- Phone/fax numbers (with actual digits)
+- Government IDs, passport numbers, account numbers
+- Addresses with location details:
+  * ANY text following "Registered Address:", "Office Address:", "Address:" (even if partial)
+  * Street addresses with building names, numbers, or unit information
+  * Addresses containing country, state, city, or district names
+- Monetary amounts with specific numbers (e.g., "$1,000", "500 USD")
+- Dates (e.g., "2024-10-27", "October 27, 2024", "2024年10月27日")
+- Company or organization names (registered entities)
 
-If no sensitive entities are present, return an empty JSON array [].
+DO NOT extract:
+- Formulas, calculations (e.g., "0.05%", "amount * rate")
+- Currency symbols alone (e.g., "USD", "$" without numbers)
+- Standalone location names (e.g., "Singapore", "China" alone)
+- Time periods without dates (e.g., "3 business days")
+- Generic terms (e.g., "final deal amount", "total price")
+- Relative time (e.g., "End Time", "Start Date" without actual dates)
 
-Example response:
-[{{"text": "Jane Doe", "label": "person_name"}}, {{"text": "https://example.com", "label": "url"}}]
+IMPORTANT: If you see "Registered Address:" or similar labels, extract the COMPLETE address that follows, even if it spans multiple lines.
+
+Return empty array [] if nothing matches.
 
 Segment ID: {segment_id}
 Text:
@@ -513,9 +523,8 @@ class LLMEntityExtractor:
         model: Optional[str] = None,
         provider: Optional[str] = None,
         prompt_template: Optional[str] = None,
-        max_segment_chars: Optional[int] = None,
-        segment_overlap: Optional[int] = None,
         timeout: Optional[float] = None,
+        temperature: Optional[float] = None,
         extra_headers: Optional[Dict[str, str]] = None,
     ) -> None:
         env = os.getenv
@@ -527,24 +536,11 @@ class LLMEntityExtractor:
         self.api_key = api_key or env("MASKING_LLM_API_KEY")
         self.model = model or env("MASKING_LLM_MODEL")
         self.prompt_template = prompt_template or env("MASKING_LLM_PROMPT", DEFAULT_PROMPT_TEMPLATE)
-        self.max_segment_chars = max_segment_chars or int(env("MASKING_LLM_MAX_SEGMENT", "1200"))
-        self.segment_overlap = segment_overlap or int(env("MASKING_LLM_SEGMENT_OVERLAP", "80"))
         self.timeout = timeout or float(env("MASKING_LLM_TIMEOUT", "30"))
+        self.temperature = temperature if temperature is not None else float(env("MASKING_LLM_TEMPERATURE", "0"))
         self.extra_headers = extra_headers or {}
         self.max_workers = int(env("MASKING_LLM_MAX_WORKERS", "4"))
         self.label_options = LABEL_OPTIONS
-
-        if self.max_segment_chars <= 0:
-            raise ValueError("max_segment_chars must be positive")
-        if self.segment_overlap < 0:
-            raise ValueError("segment_overlap cannot be negative")
-        if self.segment_overlap >= self.max_segment_chars:
-            logger.warning(
-                "Segment overlap (%s) >= max segment chars (%s); adjusting overlap.",
-                self.segment_overlap,
-                self.max_segment_chars,
-            )
-            self.segment_overlap = max(0, self.max_segment_chars // 4)
 
         self._enabled = bool(self.model and self.endpoint)
         if not self._enabled:
@@ -925,9 +921,12 @@ class LLMEntityExtractor:
         payload: Dict[str, Any] = {
             "model": self.model,
             "messages": [{"role": "user", "content": prompt}],
-            "temperature": 0,
-            "reasoning": {"effort": "low"},
+            "temperature": self.temperature,
         }
+        
+        # Add reasoning parameter only if using deepseek models
+        if "deepseek" in self.model.lower():
+            payload["reasoning"] = {"effort": "low"}
 
         client = self._client or httpx.Client(timeout=self.timeout)
         close_after = client is not self._client
