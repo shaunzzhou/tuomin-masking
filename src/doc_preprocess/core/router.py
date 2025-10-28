@@ -11,6 +11,11 @@ from typing import Any, Dict, List, Tuple
 import fitz  # PyMuPDF
 
 from src.core.settings import AppSettings, get_settings
+from src.utils.office_converter import (
+    OfficeConversionError,
+    convert_to_docx,
+    convert_to_pptx,
+)
 from ..pdf.docling import DoclingDocumentParser
 from ..pdf.layout_pdf import LayoutPDFParser
 from ..pdf.paddle_ocr import PaddleOCRDocumentParser
@@ -75,6 +80,10 @@ class ProcessingRouter:
             return await self._process_docx_file(file_path)
         if file_type == "pptx":
             return await self._process_pptx_file(file_path)
+        if file_type == "doc":
+            return await self._process_doc_file(file_path)
+        if file_type == "ppt":
+            return await self._process_ppt_file(file_path)
         raise ValueError(f"不支持的文件格式: {file_type}")
 
     def _detect_file_type(self, file_path: Path) -> str:
@@ -82,7 +91,9 @@ class ProcessingRouter:
         type_mapping = {
             '.pdf': 'pdf',
             '.docx': 'docx',
+            '.doc': 'doc',
             '.pptx': 'pptx',
+            '.ppt': 'ppt',
             '.jpg': 'image',
             '.jpeg': 'image',
             '.png': 'image',
@@ -510,6 +521,27 @@ class ProcessingRouter:
             warnings=[],
         )
 
+    async def _process_doc_file(self, file_path: str) -> ParsedDocument:
+        """Convert legacy DOC files to DOCX before routing through the DOCX pipeline."""
+        logger.info("处理DOC文件 - 通过LibreOffice转换为DOCX")
+        with tempfile.TemporaryDirectory(prefix="doc_convert_") as temp_dir:
+            try:
+                converted_path, _ = convert_to_docx(Path(file_path), Path(temp_dir))
+            except OfficeConversionError as exc:
+                logger.error("DOC转换DOCX失败: %s", exc)
+                raise RuntimeError(
+                    "处理DOC文件失败。需要安装 LibreOffice (soffice) 并确保在系统 PATH 中可用。"
+                ) from exc
+
+            parsed_document = await self._process_docx_file(str(converted_path))
+
+        original_name = Path(file_path).name
+        parsed_document.document_info["file_type"] = "doc"
+        parsed_document.document_info["original_filename"] = original_name
+        parsed_document.document_info["source_extension"] = ".doc"
+        parsed_document.document_info["converted_from"] = ".doc"
+        return parsed_document
+
     async def _process_pptx_file(self, file_path: str) -> ParsedDocument:
         """
         处理PPTX文件 (PowerPoint)
@@ -606,6 +638,27 @@ class ProcessingRouter:
             processing_stats=processing_stats,
             warnings=[],
         )
+
+    async def _process_ppt_file(self, file_path: str) -> ParsedDocument:
+        """Convert legacy PPT files to PPTX before routing through the PPTX pipeline."""
+        logger.info("处理PPT文件 - 通过LibreOffice转换为PPTX")
+        with tempfile.TemporaryDirectory(prefix="ppt_convert_") as temp_dir:
+            try:
+                converted_path, _ = convert_to_pptx(Path(file_path), Path(temp_dir))
+            except OfficeConversionError as exc:
+                logger.error("PPT转换PPTX失败: %s", exc)
+                raise RuntimeError(
+                    "处理PPT文件失败。需要安装 LibreOffice (soffice) 并确保在系统 PATH 中可用。"
+                ) from exc
+
+            parsed_document = await self._process_pptx_file(str(converted_path))
+
+        original_name = Path(file_path).name
+        parsed_document.document_info["file_type"] = "ppt"
+        parsed_document.document_info["original_filename"] = original_name
+        parsed_document.document_info["source_extension"] = ".ppt"
+        parsed_document.document_info["converted_from"] = ".ppt"
+        return parsed_document
 
     def _evaluate_parsing_quality(self, parsed_doc: ParsedDocument) -> float:
         if not parsed_doc.success:

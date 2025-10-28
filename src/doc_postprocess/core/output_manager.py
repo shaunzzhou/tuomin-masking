@@ -84,10 +84,11 @@ class OutputManager:
                 masking_result.document_info.get('docx_document') is not None
             ):
                 native_path = self.docx_native_writer.write(masking_result, file_id, original_filename)
+                doc_suffix = native_path.suffix.lstrip(".").lower() or output_format.value
                 logger.info("使用DOCX原始文档作为输出")
                 return {
                     "masked_document": native_path.name,
-                    "document_type": output_format.value,
+                    "document_type": doc_suffix,
                     "output_path": str(native_path),
                     "output_format": "native"
                 }
@@ -98,10 +99,11 @@ class OutputManager:
                 masking_result.document_info.get('pptx_presentation') is not None
             ):
                 native_path = self.pptx_native_writer.write(masking_result, file_id, original_filename)
+                ppt_suffix = native_path.suffix.lstrip(".").lower() or output_format.value
                 logger.info("使用PPTX原始文档作为输出")
                 return {
                     "masked_document": native_path.name,
-                    "document_type": output_format.value,
+                    "document_type": ppt_suffix,
                     "output_path": str(native_path),
                     "output_format": "native"
                 }

@@ -31,7 +31,18 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["Document Masking API"])
 
 # 配置参数
-SUPPORTED_EXTENSIONS = {'.pdf', '.docx', '.pptx', '.jpg', '.jpeg', '.png', '.bmp', '.tiff'}
+SUPPORTED_EXTENSIONS = {
+    '.pdf',
+    '.docx',
+    '.doc',
+    '.pptx',
+    '.ppt',
+    '.jpg',
+    '.jpeg',
+    '.png',
+    '.bmp',
+    '.tiff',
+}
 
 
 def validate_file(file: UploadFile, settings: AppSettings) -> None:
