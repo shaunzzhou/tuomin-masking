@@ -39,6 +39,10 @@ MASKING_LLM_MAX_WORKERS=4
 # Text longer than this will be truncated
 MASKING_LLM_MAX_LENGTH=4000
 
+# Persist JSON logs for auditing (default: 0/disabled)
+MASKING_LLM_ENTITY_LOG=0
+MASKING_LLM_ENTITY_LOG_DIR=logs/llm_entities
+
 # Custom prompt template (optional)
 # If not set, uses the default prompt
 MASKING_LLM_PROMPT="your custom prompt here"

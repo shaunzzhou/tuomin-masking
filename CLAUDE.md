@@ -4,124 +4,88 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-This is a Chinese document masking tool (文档脱敏工具) that uses AI to identify and mask sensitive information in documents. The system currently supports PDF files and provides both command-line and web interfaces.
+Tuomin is a FastAPI-based service that detects and masks sensitive information in Chinese documents. It accepts PDF/Office/image uploads over HTTP, performs preprocessing + entity extraction, and returns masked files for download.
 
 ## Core Architecture
 
 ### Main Components
-
-- **Document Preprocessing** (`src/doc_preprocess/`): Converts PDFs to markdown format
-- **Data Masking** (`src/data_masking/`): Core masking logic with NER models and various maskers
-- **Web Application** (`src/web_app.py`): FastAPI-based web interface
-- **CLI Interface** (`src/main.py`): Command-line interface for batch processing
+- **Bootstrap** (`app.py`, `src/bootstrap.py`): Application factory that wires routers, dependencies, and background tasks.
+- **API Layer** (`src/api/`, `src/web_app.py`): REST endpoints (`/mask`, `/metrics`, `/health`) and a lightweight web UI.
+- **Preprocessing** (`src/doc_preprocess/`): Routes files through PyMuPDF, Paddle OCR, Docling, or Office-specific parsers.
+- **Masking Logic** (`src/data_masking/`): Combines regex rules (`RegexEntityExtractor`) with optional LLM extraction to identify sensitive spans.
+- **Post-processing** (`src/doc_postprocess/`): Generates masked PDFs/DOCX/PPTX/images and writes back native Office files when possible.
+- **Services** (`src/services/masking_service.py`): Orchestrates the full pipeline and prepares API responses.
 
 ### Key Modules
-
-- `src/data_masking/maskers/document_masker.py`: Main document masking orchestrator
-- `src/data_masking/entity_extractors.py`: Entity extraction utilities (regex + LLM)
-- `src/data_masking/maskers/data_masker.py`: Core masking/unmasking functionality
-- `src/doc_preprocess/pdf2md.py`: PDF to markdown conversion
+- `src/core/file_manager.py`: Temporary file storage with TTL cleanup.
+- `src/core/settings.py`: Pydantic-based configuration loader.
+- `src/core/metrics.py`: Prometheus counters/histograms used across the service.
+- `src/data_masking/maskers/document_masker.py`: Performs block-level entity detection (regex + LLM) and delegates masking.
+- `src/doc_postprocess/core/output_manager.py`: Chooses the appropriate generator and returns output metadata.
 
 ## Development Commands
 
 ### Environment Setup
 ```bash
-# Install dependencies and setup environment
-./scripts/install.sh
-
-# Start web server
-./scripts/start.sh
-```
-
-### Package Management
-```bash
-# Install dependencies (uses uv package manager)
-uv pip install -e .
-
-# Install development dependencies
-uv pip install -e .[dev]
+./scripts/install.sh       # Create .venv, install requirements, prepare data folders
+cp env.example .env        # Configure API keys, Docling/Paddle, optional LLM settings
 ```
 
 ### Running the Application
-
-#### Web Interface
 ```bash
-# Start web server
-uv run python src/main.py web --host 0.0.0.0 --port 8000
-
-# Or use start script
-./scripts/start.sh
+./dev.sh                   # Recommended: installs deps (if needed) and starts uvicorn with reload
+# or manually
+source .venv/bin/activate
+python -m uvicorn app:app --host 0.0.0.0 --port 8000 --reload
 ```
 
-#### Command Line Interface
+### Testing & Quality
 ```bash
-# Process single file
-uv run python src/main.py file input.pdf -o output_dir
-
-# Batch process files
-uv run python src/main.py batch input_dir -o output_dir
-
-# Unmask document
-uv run python src/main.py file input.pdf -a unmask
+uv run pytest              # Currently no pytest suites; command exits quickly
+uv run black src/          # Code formatting
+uv run isort src/          # Import sorting
+uv run flake8 src/         # Linting
 ```
 
-### Testing
-```bash
-# Run project tests
-uv run python tests/test_project.py
+## Masking Process Flow
+1. **Upload** → `src/api/endpoints.py` stores the file via `FileManager` and logs request metadata.
+2. **Preprocess** → `ProcessingRouter` selects layout_pdf / Paddle OCR / Docling / Office parsers to produce `ParsedDocument` blocks.
+3. **Entity Detection** → `DocumentMasker` applies regex rules first, then (optionally) `LLMEntityExtractor` for additional spans; results include `detected_by` markers.
+4. **Masking** → `DataMasker` replaces spans with `*` tokens and records statistics through `MaskingChangeTracker`.
+5. **Output** → `OutputManager` either updates the native Office file or generates PDF/Markdown/Image artefacts and returns download metadata.
+6. **Metrics & Logs** → `src/core/logging` emits structured JSON logs, `src/core/metrics` updates Prometheus counters/histograms if enabled.
 
-# Run specific test modules
-uv run python tests/test_pdf_text_masking.py
-uv run python tests/test_image_masking.py
-uv run python tests/test_system.py
-```
+## Output Artefacts
+Depending on the input type, the service may return:
+- A single masked PDF (`*_masked.pdf`).
+- Native DOCX/PPTX with text replaced in-place.
+- Image outputs plus companion Markdown (`masked_image.png` + `masked_image.md`).
+- Optional masking reports when generated by the image pipeline.
 
-### Code Quality
-```bash
-# Format code
-uv run black src/ tests/
+The JSON response always includes `masked_document`, `document_type`, `output_path`, and may include additional fields such as `markdown_document` or `mask_report`.
 
-# Sort imports
-uv run isort src/ tests/
-
-# Lint code
-uv run flake8 src/ tests/
-```
-
-## Key Design Patterns
-
-### Masking Process Flow
-1. Document Upload → PDF Processing → Text Extraction
-2. NER Model → Entity Detection → Masking Token Generation
-3. Content Replacement → Masked Document Generation
-4. Metadata Storage (masking info + report)
-
-### Output Files Generated
-- `*_masked.md`: Masked document content
-- `*_masking_info.json`: Mapping between original and masked entities (for restoration)
-- `*_masking_report.txt`: Human-readable processing report
-
-### Technology Stack
-- **Backend**: FastAPI, Python 3.9+
-- **PDF Processing**: PyMuPDF
-- **AI/ML**: transformers, torch, modelscope
-- **Package Manager**: uv (preferred over pip)
-- **Templates**: Jinja2 for web interface
+## Technology Stack
+- **Backend**: FastAPI, Uvicorn, Python 3.9+
+- **Document Processing**: PyMuPDF, python-docx, python-pptx, Pillow
+- **LLM Integration**: HTTP-based client via `httpx` (OpenAI-compatible or custom endpoints)
+- **Storage & Metrics**: Prometheus client, structured logging, local filesystem staging
+- **Package Management**: `uv` (preferred) or pip via requirements
 
 ## File Structure Patterns
-
-- Web uploads go to `data/uploads/`
-- Processed outputs go to `data/outputs/`
-- Templates in `templates/`
-- Static files in `static/`
+- Uploads stored in `data/uploads/`, outputs in `data/outputs/`.
+- Debug/LLM logs land in `data/debug/` and `logs/llm_entities/` respectively.
+- Web templates live in `templates/`.
+- Developer tools/scripts reside under `dev_scripts/`.
 
 ## Environment Configuration
-
 Copy `env.example` to `.env` and configure:
-- Model paths and configurations
-- Server settings (host, port)
-- Debug flags
+- **API_KEYS** for authentication.
+- **Docling/Paddle OCR** endpoints and API keys.
+- **`MASKING_LLM_*` variables** to enable LLM-assisted extraction (endpoint, model, timeout, logging).
+- **Storage & retention** parameters (`UPLOAD_DIR`, `OUTPUT_DIR`, `FILE_RETENTION_MINUTES`, etc.).
+- **Observability** via `METRICS_ENABLED` and optional log format overrides.
 
 ## Extension Points
-
-The codebase is designed to support additional file formats beyond PDF. See `如何扩展文件格式支持.md` for detailed extension guidance.
+- Add new preprocessors under `src/doc_preprocess/` and register them in `ProcessingRouter`.
+- Introduce new output formats by extending `OutputFormat` + generator classes in `src/doc_postprocess/` and wiring them via `OutputManager`.
+- Extend regex coverage in `RegexEntityExtractor` or customize LLM prompts/headers via environment variables.
