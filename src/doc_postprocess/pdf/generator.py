@@ -150,7 +150,7 @@ class PDFGenerator(BaseDocumentGenerator):
             if image_masks:
                 self._apply_image_masks(doc, image_masks)
 
-            doc.save(output_path)
+            doc.save(output_path, deflate=True, garbage=4, clean=True)
         finally:
             doc.close()
 
@@ -427,14 +427,28 @@ class PDFGenerator(BaseDocumentGenerator):
                 try:
                     pix = fitz.Pixmap(doc, xref)
                 except Exception as exc:  # noqa: BLE001
-                    logger.warning("加载图像失败 xref=%s: %s", xref, exc)
+                    logger.warning("Image load failed xref=%s: %s", xref, exc)
                     continue
 
                 try:
-                    if pix.colorspace is None or pix.n != 3:
-                        pix = fitz.Pixmap(fitz.csRGB, pix)
-                    png_bytes = pix.tobytes("png")
-                    image = Image.open(io.BytesIO(png_bytes)).convert("RGBA")
+                    image_info: Dict[str, object] = {}
+                    try:
+                        image_info = doc.extract_image(xref) or {}
+                    except Exception:  # noqa: BLE001 - best effort extraction
+                        image_info = {}
+
+                    original_ext = str(image_info.get("ext") or "").lower()
+                    original_bytes = image_info.get("image")
+
+                    if original_bytes:
+                        image = Image.open(io.BytesIO(original_bytes))
+                        if image.mode not in ("RGBA", "LA"):
+                            image = image.convert("RGBA")
+                    else:
+                        if pix.colorspace is None or pix.n != 3:
+                            pix = fitz.Pixmap(fitz.csRGB, pix)
+                        png_bytes = pix.tobytes("png")
+                        image = Image.open(io.BytesIO(png_bytes)).convert("RGBA")
 
                     for bbox in pixel_bboxes:
                         left, top, right, bottom = [int(v) for v in bbox]
@@ -454,11 +468,28 @@ class PDFGenerator(BaseDocumentGenerator):
                         image.paste(mosaic, (left, top))
 
                     buffer = io.BytesIO()
-                    image.save(buffer, format="PNG")
+                    target_format = "PNG"
+                    save_kwargs: Dict[str, object] = {"optimize": True}
+                    image_to_save = image
+
+                    if original_ext in {"jpg", "jpeg"}:
+                        target_format = "JPEG"
+                        image_to_save = image.convert("RGB")
+                        save_kwargs.update({"quality": 90, "subsampling": 0, "optimize": True})
+                    elif original_ext in {"png"}:
+                        target_format = "PNG"
+                        if image.mode not in ("RGBA", "RGB", "LA"):
+                            image_to_save = image.convert("RGBA")
+                    elif original_ext in {"jp2", "jpx"}:
+                        target_format = "JPEG2000"
+                        image_to_save = image.convert("RGB")
+                        save_kwargs.pop("optimize", None)
+
+                    image_to_save.save(buffer, format=target_format, **save_kwargs)
                     buffer.seek(0)
                     page.replace_image(xref, stream=buffer.getvalue())
                 except Exception as exc:  # noqa: BLE001
-                    logger.warning("图像遮挡失败 xref=%s: %s", xref, exc)
+                    logger.warning("Image masking failed xref=%s: %s", xref, exc)
                 finally:
                     if pix:
                         pix = None
