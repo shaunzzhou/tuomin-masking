@@ -407,23 +407,28 @@ class MaskingService:
             if not original_text or start >= end:
                 continue
             
-            # 收集这个实体的 bboxes
-            bboxes = self._collect_bboxes_for_range(spans, start, end, char_spans)
-            
+            # 收集这个实体的 bboxes、字符级信息与逐行元数据
+            bboxes, char_meta, line_segments = self._collect_bboxes_for_range(
+                spans, start, end, char_spans
+            )
+
             if not bboxes:
                 logger.debug(f"实体 '{original_text}' (pos {start}-{end}) 无法找到对应的 bbox")
                 continue
-            
+
             # 获取字体信息
             font_name, font_size = self._pick_span_font(spans, start, end)
             if not font_size and bboxes:
                 height = bboxes[0][3] - bboxes[0][1]
                 font_size = max(height * 0.6, 6.0)
-            
-            # 生成替换文本（星号）
-            replacement = "*" * len(original_text)
-            
-            mask_regions.append({
+
+            # 生成替换文本（保留空白符位置）
+            replacement = self._build_replacement_text(
+                entity_text=original_text,
+                char_meta=char_meta,
+            )
+
+            region_payload = {
                 "type": "text",
                 "page": page_index,
                 "bboxes": bboxes,
@@ -431,8 +436,14 @@ class MaskingService:
                 "replacement": replacement,
                 "font_name": font_name,
                 "font_size": font_size,
-            })
-        
+            }
+            if char_meta:
+                region_payload["char_meta"] = char_meta
+            if line_segments:
+                region_payload["line_segments"] = line_segments
+
+            mask_regions.append(region_payload)
+
         logger.info(f"Block {original_block.block_id} 生成了 {len(mask_regions)} 个 mask_regions")
         return mask_regions
     
@@ -586,40 +597,110 @@ class MaskingService:
         
         return position_width / total_width
 
+    def _build_replacement_text(
+        self,
+        *,
+        entity_text: str,
+        char_meta: Optional[list[Dict[str, Any]]],
+    ) -> str:
+        """
+        根据字符级元数据生成替换文本，尽量保持原有空白符结构。
+        当无法获取字符元数据时，回退到通用的星号生成逻辑。
+        """
+        if char_meta:
+            replacement_chars: list[str] = []
+            for meta in char_meta:
+                char = str(meta.get("char", ""))[:1]
+                if not char or char.isspace():
+                    # 空白符保持原状（包括空格），避免破坏布局
+                    replacement_chars.append(char or " ")
+                else:
+                    replacement_chars.append("*")
+            return "".join(replacement_chars)
+
+        # 回退：与 DataMasker 行为保持一致，保留空白字符
+        text = entity_text or ""
+        if not text:
+            return "***"
+        masked_chars = ["*" if not ch.isspace() else ch for ch in text]
+        return "".join(masked_chars)
+
     def _collect_bboxes_for_range(
         self,
         spans: list[Dict[str, Any]],
         start: int,
         end: int,
         char_spans: Optional[list[Dict[str, Any]]] = None
-    ) -> list[list[float]]:
-        """收集指定文本范围的 bounding boxes"""
-        bboxes = []
-        
+    ) -> tuple[list[list[float]], list[Dict[str, Any]], list[Dict[str, Any]]]:
+        """收集指定文本范围的 bounding boxes、字符级元数据及逐行信息"""
+        bboxes: list[list[float]] = []
+        char_meta: list[Dict[str, Any]] = []
+        line_map: dict[int, list[Dict[str, Any]]] = {}
+
         if char_spans:
             # 如果有字符级别的 spans，使用它们
             for char_span in char_spans:
                 char_start = char_span.get("start", 0)
                 char_end = char_span.get("end", 0)
-                
+
                 # 检查是否有重叠
                 if char_start < end and char_end > start:
                     bbox = char_span.get("bbox")
                     if bbox and len(bbox) == 4:
-                        bboxes.append(bbox)
+                        coords = [float(coord) for coord in bbox]
+                        bboxes.append(coords)
+                        entry = {
+                            "bbox": coords,
+                            "char": str(char_span.get("char", "")),
+                            "line_index": int(char_span.get("line_index", 0)),
+                        }
+                        char_meta.append(entry)
+                        line_map.setdefault(entry["line_index"], []).append(entry)
         else:
             # 否则使用普通的 spans
             for span in spans:
                 span_start = span.get("start", 0)
                 span_end = span.get("end", 0)
-                
+
                 # 检查是否有重叠
                 if span_start < end and span_end > start:
                     bbox = span.get("bbox")
                     if bbox and len(bbox) == 4:
-                        bboxes.append(bbox)
-        
-        return bboxes
+                        coords = [float(coord) for coord in bbox]
+                        bboxes.append(coords)
+
+        line_segments: list[Dict[str, Any]] = []
+        if line_map:
+            for line_index in sorted(line_map.keys()):
+                entries = line_map[line_index]
+                entries.sort(key=lambda item: item["bbox"][0])
+                x0 = min(entry["bbox"][0] for entry in entries)
+                y0 = min(entry["bbox"][1] for entry in entries)
+                x1 = max(entry["bbox"][2] for entry in entries)
+                y1 = max(entry["bbox"][3] for entry in entries)
+                replacement_chars: list[str] = []
+                char_boxes: list[list[float]] = []
+                for entry in entries:
+                    raw_char = entry.get("char", "")
+                    char = str(raw_char)[:1] if raw_char is not None else ""
+                    char_boxes.append(entry["bbox"])
+                    if not char:
+                        replacement_chars.append("*")
+                    elif char.isspace():
+                        replacement_chars.append(char)
+                    else:
+                        replacement_chars.append("*")
+                replacement_line = "".join(replacement_chars)
+                line_segments.append(
+                    {
+                        "line_index": line_index,
+                        "bbox": [x0, y0, x1, y1],
+                        "replacement": replacement_line,
+                        "char_boxes": char_boxes,
+                    }
+                )
+
+        return bboxes, char_meta, line_segments
 
     def _pick_span_font(
         self,

@@ -8,7 +8,7 @@ import io
 import logging
 from collections import defaultdict
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import fitz  # PyMuPDF
 from PIL import Image
@@ -160,6 +160,120 @@ class PDFGenerator(BaseDocumentGenerator):
             image_option = getattr(fitz, "PDF_REDACT_IMAGE_PRESERVE", 0)
             jobs: List[Tuple[List[fitz.Rect], Dict[str, object]]] = []
 
+            def _render_mask_line(
+                segment: Dict[str, Any],
+                font_name_hint: Optional[str],
+                font_size_hint: Optional[float],
+                fallback_rect: Optional[fitz.Rect],
+            ) -> None:
+                replacement_line = str(segment.get("replacement") or "")
+                if not replacement_line:
+                    return
+                mask_chars: List[str] = ["*"] * len(replacement_line)
+                char_count = len(mask_chars)
+                if char_count == 0:
+                    return
+
+                char_boxes_raw = segment.get("char_boxes") or []
+                union_rect: Optional[fitz.Rect] = None
+                for box in char_boxes_raw:
+                    try:
+                        rect = fitz.Rect(box) & page.rect
+                    except Exception:
+                        continue
+                    if rect.width <= 0 or rect.height <= 0:
+                        continue
+                    union_rect = rect if union_rect is None else union_rect | rect
+
+                line_rect = None
+                bbox = segment.get("bbox")
+                if bbox and len(bbox) == 4:
+                    try:
+                        line_rect = fitz.Rect(bbox) & page.rect
+                    except Exception:
+                        line_rect = None
+                if line_rect is None and union_rect is not None:
+                    line_rect = union_rect
+                if line_rect is None and fallback_rect is not None:
+                    line_rect = fallback_rect
+                if line_rect is None:
+                    return
+
+                line_rect = line_rect & page.rect
+                if line_rect.width <= 0 or line_rect.height <= 0:
+                    return
+
+                inset_x = min(max(line_rect.width * 0.01 + 0.08, 0.18), 0.5)
+                inset_y = min(max(line_rect.height * 0.04 + 0.05, 0.18), 0.6)
+                if line_rect.width > inset_x * 2:
+                    line_rect.x0 += inset_x
+                    line_rect.x1 -= inset_x
+                if line_rect.height > inset_y * 2:
+                    line_rect.y0 += inset_y
+                    line_rect.y1 -= inset_y
+                line_rect = line_rect & page.rect
+                if line_rect.width <= 0 or line_rect.height <= 0:
+                    return
+
+                advance = line_rect.width / max(char_count, 1)
+                char_boxes: List[fitz.Rect] = []
+                for idx in range(char_count):
+                    left = line_rect.x0 + idx * advance
+                    right = line_rect.x0 + (idx + 1) * advance
+                    if idx == char_count - 1:
+                        right = line_rect.x1
+                    char_boxes.append(fitz.Rect(left, line_rect.y0, right, line_rect.y1))
+
+                heights = [box.height for box in char_boxes if box.height > 0]
+                if not heights:
+                    return
+                rect_for_limit = fitz.Rect(char_boxes[0])
+                for box in char_boxes[1:]:
+                    rect_for_limit |= box
+                rect_for_limit = rect_for_limit & page.rect
+                if rect_for_limit.width <= 0 or rect_for_limit.height <= 0:
+                    return
+
+                avg_height = sum(heights) / len(heights)
+                max_height = max(heights)
+                allowed_height = max(
+                    min(max_height * 0.98, rect_for_limit.height * 0.98),
+                    6.0,
+                )
+
+                font_name = _map_font_name(font_name_hint) if font_name_hint else _MONO_FONT
+                if font_size_hint:
+                    target_size = font_size_hint
+                else:
+                    target_size = min(
+                        avg_height * 0.95,
+                        rect_for_limit.width / max(char_count * _MONO_WIDTH_RATIO, 1e-3),
+                    )
+                fontsize = max(min(target_size, allowed_height), 6.0)
+
+                for idx, box in enumerate(char_boxes):
+                    if idx >= char_count:
+                        break
+                    ch = mask_chars[idx]
+                    clipped = box & page.rect
+                    if clipped.width <= 0 or clipped.height <= 0:
+                        continue
+                    inner = _shrink_char_rect(clipped)
+                    if inner.width <= 0 or inner.height <= 0:
+                        continue
+                    baseline_adjust = 0.12
+                    baseline = inner.y1 - inner.height * baseline_adjust
+                    try:
+                        page.insert_text(
+                            (inner.x0, baseline),
+                            ch,
+                            fontsize=fontsize,
+                            fontname=font_name,
+                            color=(0, 0, 0),
+                        )
+                    except ValueError as exc:
+                        logger.debug("Skipping insert_text for empty content at %s: %s", box, exc)
+
             for region in regions:
                 replacement = str(region.get("replacement") or "***")
                 bboxes: List[List[float]] = region.get("bboxes", [])
@@ -192,6 +306,7 @@ class PDFGenerator(BaseDocumentGenerator):
             for raw_rects, region in jobs:
                 replacement = str(region.get("replacement") or "***")
                 char_meta = region.get("char_meta", [])
+                line_segments = [segment for segment in region.get("line_segments", []) if isinstance(segment, dict)]
                 union_rect = fitz.Rect(raw_rects[0])
                 for rr in raw_rects[1:]:
                     union_rect |= rr
@@ -205,6 +320,19 @@ class PDFGenerator(BaseDocumentGenerator):
                     text_rect.x1 -= inset_x
                 text_rect = text_rect & page.rect
                 if text_rect.width <= 0 or text_rect.height <= 0:
+                    continue
+
+                font_name_hint = region.get("font_name")
+                font_size_hint: Optional[float] = None
+                try:
+                    if region.get("font_size"):
+                        font_size_hint = float(region["font_size"])  # type: ignore[index]
+                except Exception:  # noqa: BLE001
+                    font_size_hint = None
+
+                if line_segments:
+                    for segment in line_segments:
+                        _render_mask_line(segment, font_name_hint, font_size_hint, text_rect)
                     continue
 
                 char_boxes: List[fitz.Rect] = []
@@ -226,15 +354,7 @@ class PDFGenerator(BaseDocumentGenerator):
                 else:
                     use_char_meta = bool(char_meta)
 
-                font_name_hint = region.get("font_name")
                 font_name = _map_font_name(font_name_hint) if font_name_hint else _MONO_FONT
-
-                font_size_hint = None
-                try:
-                    if region.get("font_size"):
-                        font_size_hint = float(region["font_size"])  # type: ignore[index]
-                except Exception:  # noqa: BLE001
-                    font_size_hint = None
 
                 heights = [box.height for box in char_boxes if box.height > 0]
                 avg_height = sum(heights) / len(heights) if heights else text_rect.height
