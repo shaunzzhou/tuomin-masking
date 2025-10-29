@@ -227,13 +227,36 @@ def _default_regex_patterns() -> List[RegexPattern]:
         RegexPattern(
             label="amount",
             expression=(
-                r"(?<!\w)(?:¥|￥|\$)\s*\d+"   # symbol + leading digits
-                r"(?:\s*[,，\.．]\s*\d{3})*"   # grouped thousands, allowing , . ， ．
-                r"(?:\s*[,，\.．]\s?\d{1,2})?" # optional decimal part
+                r"(?<!\w)(?:¥|￥|\$)\s*"      # leading currency symbol
+                r"("                          # capture numeric portion only
+                r"\d+"
+                r"(?:\s*[,，\.．]\s*\d{3})*"
+                r"(?:\s*[,，\.．]\s?\d{1,2})?"
+                r")"
                 r"(?:\s*(?:万|億|亿)?\s*(?:元|块|人民币|美元|RMB|USD|HKD|AUD|CAD|EUR|GBP|JPY))?"
                 r"(?=$|[^0-9A-Za-z_])"
             ),
+            group=1,
             description="Currency amounts with symbol",
+        ),
+        RegexPattern(
+            label="amount",
+            expression=(
+                r"(?<![\w])"
+                r"("  # capture numeric portion before currency code
+                r"[0-9０-９]+(?:[,，][0-9０-９]{3})*(?:[\.．][0-9０-９]+)?"
+                r"|"
+                r"[\.．][0-9０-９]+"  # allow .5 BTC style
+                r")"
+                r"\s*"
+                r"(?:"
+                r"BTC|ETH|USDT|USDC|USD|EUR|GBP|JPY|AUD|CAD|HKD|SGD|CNY|RMB|KRW|IDR|INR|AED|MYR|THB|PHP|VND|NGN|ZAR|TRY|SAR|NZD|CHF|BCH|LTC|DOT|SOL|BNB|XRP"
+                r")"
+                r"(?=$|[^0-9A-Za-z_])"
+            ),
+            group=1,
+            description="Numeric amounts followed by currency or token code",
+            flags=re.IGNORECASE,
         ),
         RegexPattern(
             label="amount",
@@ -269,7 +292,7 @@ def _default_regex_patterns() -> List[RegexPattern]:
                 r"|"
                 r"[\.．][0-9０-９]+"
                 r")"
-                r"\s*%"
+                r"\s*[％%]"
             ),
             group=1,
             description="Numeric percentages retaining the percent sign",
