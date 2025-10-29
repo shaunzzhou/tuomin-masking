@@ -213,9 +213,23 @@ def _default_regex_patterns() -> List[RegexPattern]:
         ),
         RegexPattern(
             label="invoice_number",
-            expression=r"(?:发票号|Invoice No\.?|Invoice#)[：:]?\s*([A-Za-z0-9\-]{5,})",
+            expression=(
+                r"(?:发票号|发票代码|Invoice No\.?|Invoice#)"
+                r"[：:]?\s*([A-Za-z0-9\-]{5,})"
+            ),
             group=1,
             description="Invoice identifiers",
+        ),
+        RegexPattern(
+            label="id_number",
+            expression=(
+                r"(?:合同编号|合同号|Contract No\.?|Contract Number)"
+                r"[：:]?\s*[“\"']?"
+                r"([A-Za-z0-9\-_/]{4,})"
+                r"[”\"']?"
+            ),
+            group=1,
+            description="Contract numbers with keyword",
         ),
         RegexPattern(
             label="business_license",
@@ -263,8 +277,8 @@ def _default_regex_patterns() -> List[RegexPattern]:
             expression=(
                 r"(?:人民币|人民幣|金额(?:（大写）)?|金額(?:（大寫）)?|金额\(大写\)|大写金额)"
                 r"[：:\s]*"
-                r"([零壹贰叁肆伍陆柒捌玖拾佰仟万亿兆\s]+"
-                r"(?:[元圆圓块塊](?:[零壹贰叁肆伍陆柒捌玖拾佰仟角分厘毫\s]*)?)?)"
+                r"((?:[零壹贰叁肆伍陆柒捌玖拾佰仟万亿兆]\s*)+"
+                r"(?:[元圆圓块塊](?:[零壹贰叁肆伍陆柒捌玖拾佰仟角分厘毫]\s*)*)?)"
                 r"(?:整)?"
             ),
             group=1,
@@ -274,9 +288,12 @@ def _default_regex_patterns() -> List[RegexPattern]:
             label="amount",
             expression=(
                 r"("
-                r"[零壹贰叁肆伍陆柒捌玖拾佰仟万亿兆\s]+"
-                r"(?:[元圆圓块塊][零壹贰叁肆伍陆柒捌玖拾佰仟角分厘毫\s]*)"
-                r"|[零壹贰叁肆伍陆柒捌玖拾佰仟万亿兆\s]+[角分厘毫]"
+                r"(?:[零壹贰叁肆伍陆柒捌玖拾佰仟万亿兆]\s*)+"
+                r"(?:[元圆圓块塊](?:[零壹贰叁肆伍陆柒捌玖拾佰仟角分厘毫]\s*)*)"
+                r"|(?:[零壹贰叁肆伍陆柒捌玖拾佰仟万亿兆]\s*)+[角分厘毫]"
+                r"|[0-9０-９]+(?:\s*[,，]\s*[0-9０-９]{3})*"
+                r"(?:\s*[,，\.．]\s?[0-9０-９]{1,3})?"
+                r"(?=\s*[元圆圓块塊])"
                 r")"
                 r"(?:整)?"
             ),
@@ -1115,6 +1132,7 @@ class LLMEntityExtractor:
         end = entity.get("end")
 
         if isinstance(start, int) and isinstance(end, int) and 0 <= start < end <= len(segment):
+            text = segment[start:end]
             absolute_start = offset + start
             absolute_end = offset + end
         else:
@@ -1127,6 +1145,15 @@ class LLMEntityExtractor:
             absolute_start = offset + relative_start
             absolute_end = absolute_start + len(matched_text)
             text = matched_text
+
+        if label == "amount":
+            refined = self._refine_amount_text(text)
+            if refined:
+                rel_start, rel_end = refined
+                if rel_start >= 0 and rel_end > rel_start:
+                    absolute_start += rel_start
+                    text = text[rel_start:rel_end]
+                    absolute_end = absolute_start + len(text)
 
         return {
             "text": text,
@@ -1153,6 +1180,25 @@ class LLMEntityExtractor:
                 return relative_start, variant
 
         return None
+
+    def _refine_amount_text(self, text: str) -> Optional[Tuple[int, int]]:
+        if not text:
+            return None
+
+        numeric_pattern = re.compile(
+            r"[0-9０-９]+(?:[,，][0-9０-９]{3})*(?:[\.．][0-9０-９]+)?"
+            r"|[\.．][0-9０-９]+"
+        )
+        match = numeric_pattern.search(text)
+        if not match:
+            return None
+
+        start, end = match.start(), match.end()
+
+        # Trim trailing punctuation inside the match, e.g. commas or parentheses.
+        while end > start and text[end - 1] in "，,。．.）)；;":
+            end -= 1
+        return (start, end) if end > start else None
 
     def _generate_text_variants(self, text: str) -> List[str]:
         variants: set[str] = {text}
