@@ -44,10 +44,6 @@ class AppSettings(BaseSettings):
     )
     paddle_ocr_api_key: str = Field("", alias="PADDLE_OCR_API_KEY")
 
-    ner_model_name: str = Field(
-        "iic/nlp_raner_named-entity-recognition_chinese-base-generic", alias="NER_MODEL_NAME"
-    )
-
     metrics_enabled: bool = Field(True, alias="METRICS_ENABLED")
 
     @field_validator("api_keys", mode="before")

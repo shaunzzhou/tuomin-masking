@@ -13,7 +13,6 @@ from typing import Dict, Any, List
 
 from src.core.settings import AppSettings, get_settings
 from ...core.schemas import ParsedDocument, DocumentBlock
-from .coordinate_visualizer import CoordinateVisualizer
 
 logger = logging.getLogger(__name__)
 
@@ -40,11 +39,6 @@ class PaddleOCRImageParser:
         self.supported_formats = {'.jpg', '.jpeg', '.png', '.bmp', '.tiff', '.webp', '.gif'}
         self.max_image_size = 10 * 1024 * 1024  # 10MB
         self.min_confidence_threshold = 0.5  # 图像OCR最低置信度
-
-        # 坐标可视化器（调试用）
-        self.visualizer = CoordinateVisualizer()
-
-
 
     async def parse_image(self, file_path: str) -> ParsedDocument:
         """
