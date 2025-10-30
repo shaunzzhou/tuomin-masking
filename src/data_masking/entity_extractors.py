@@ -54,6 +54,8 @@ LABEL_OPTIONS = [
     "password",
     "phone_number",
     "id_number",
+    "invoice_number",
+    "business_license",
     "address",
     "email",
     "amount",
@@ -213,9 +215,23 @@ def _default_regex_patterns() -> List[RegexPattern]:
         ),
         RegexPattern(
             label="invoice_number",
-            expression=r"(?:发票号|Invoice No\.?|Invoice#)[：:]?\s*([A-Za-z0-9\-]{5,})",
+            expression=(
+                r"(?:发票号|发票代码|Invoice No\.?|Invoice#)"
+                r"[：:]?\s*([A-Za-z0-9\-]{5,})"
+            ),
             group=1,
             description="Invoice identifiers",
+        ),
+        RegexPattern(
+            label="id_number",
+            expression=(
+                r"(?:合同编号|合同号|Contract No\.?|Contract Number)"
+                r"[：:]?\s*[“\"']?"
+                r"([A-Za-z0-9\-_/]{4,})"
+                r"[”\"']?"
+            ),
+            group=1,
+            description="Contract numbers with keyword",
         ),
         RegexPattern(
             label="business_license",
@@ -227,21 +243,44 @@ def _default_regex_patterns() -> List[RegexPattern]:
         RegexPattern(
             label="amount",
             expression=(
-                r"(?<!\w)(?:¥|￥|\$)\s*\d+"   # symbol + leading digits
-                r"(?:\s*[,，\.．]\s*\d{3})*"   # grouped thousands, allowing , . ， ．
-                r"(?:\s*[,，\.．]\s?\d{1,2})?" # optional decimal part
+                r"(?<!\w)(?:¥|￥|\$)\s*"      # leading currency symbol
+                r"("                          # capture numeric portion only
+                r"\d+"
+                r"(?:\s*[,，\.．]\s*\d{3})*"
+                r"(?:\s*[,，\.．]\s?\d{1,2})?"
+                r")"
                 r"(?:\s*(?:万|億|亿)?\s*(?:元|块|人民币|美元|RMB|USD|HKD|AUD|CAD|EUR|GBP|JPY))?"
                 r"(?=$|[^0-9A-Za-z_])"
             ),
+            group=1,
             description="Currency amounts with symbol",
+        ),
+        RegexPattern(
+            label="amount",
+            expression=(
+                r"(?<![\w])"
+                r"("  # capture numeric portion before currency code
+                r"[0-9０-９]+(?:[,，][0-9０-９]{3})*(?:[\.．][0-9０-９]+)?"
+                r"|"
+                r"[\.．][0-9０-９]+"  # allow .5 BTC style
+                r")"
+                r"\s*"
+                r"(?:"
+                r"BTC|ETH|USDT|USDC|USD|EUR|GBP|JPY|AUD|CAD|HKD|SGD|CNY|RMB|KRW|IDR|INR|AED|MYR|THB|PHP|VND|NGN|ZAR|TRY|SAR|NZD|CHF|BCH|LTC|DOT|SOL|BNB|XRP"
+                r")"
+                r"(?=$|[^0-9A-Za-z_])"
+            ),
+            group=1,
+            description="Numeric amounts followed by currency or token code",
+            flags=re.IGNORECASE,
         ),
         RegexPattern(
             label="amount",
             expression=(
                 r"(?:人民币|人民幣|金额(?:（大写）)?|金額(?:（大寫）)?|金额\(大写\)|大写金额)"
                 r"[：:\s]*"
-                r"([零壹贰叁肆伍陆柒捌玖拾佰仟万亿兆\s]+"
-                r"(?:[元圆圓块塊](?:[零壹贰叁肆伍陆柒捌玖拾佰仟角分厘毫\s]*)?)?)"
+                r"((?:[零壹贰叁肆伍陆柒捌玖拾佰仟万亿兆]\s*)+"
+                r"(?:[元圆圓块塊](?:[零壹贰叁肆伍陆柒捌玖拾佰仟角分厘毫]\s*)*)?)"
                 r"(?:整)?"
             ),
             group=1,
@@ -251,9 +290,12 @@ def _default_regex_patterns() -> List[RegexPattern]:
             label="amount",
             expression=(
                 r"("
-                r"[零壹贰叁肆伍陆柒捌玖拾佰仟万亿兆\s]+"
-                r"(?:[元圆圓块塊][零壹贰叁肆伍陆柒捌玖拾佰仟角分厘毫\s]*)"
-                r"|[零壹贰叁肆伍陆柒捌玖拾佰仟万亿兆\s]+[角分厘毫]"
+                r"(?:[零壹贰叁肆伍陆柒捌玖拾佰仟万亿兆]\s*)+"
+                r"(?:[元圆圓块塊](?:[零壹贰叁肆伍陆柒捌玖拾佰仟角分厘毫]\s*)*)"
+                r"|(?:[零壹贰叁肆伍陆柒捌玖拾佰仟万亿兆]\s*)+[角分厘毫]"
+                r"|[0-9０-９]+(?:\s*[,，]\s*[0-9０-９]{3})*"
+                r"(?:\s*[,，\.．]\s?[0-9０-９]{1,3})?"
+                r"(?=\s*[元圆圓块塊])"
                 r")"
                 r"(?:整)?"
             ),
@@ -269,7 +311,7 @@ def _default_regex_patterns() -> List[RegexPattern]:
                 r"|"
                 r"[\.．][0-9０-９]+"
                 r")"
-                r"\s*%"
+                r"\s*[％%]"
             ),
             group=1,
             description="Numeric percentages retaining the percent sign",
@@ -537,7 +579,10 @@ LABEL_OPTIONS = [
     "account_id",
     "password",
     "phone_number",
-    "id_number",
+    "identifier",
+    'id_number',
+    "invoice_number",
+    "business_license",
     "address",
     "email",
     "amount",
@@ -564,7 +609,8 @@ Extract these types:
 - When working with tables or structured lists, treat columns whose headers include words such as “单价”, “总价”, “金额”, “价(元)”, “Amount”, “Price”, “Value”, “USD”, “RMB” as monetary context. Extract the numeric cell even if it contains only digits.
 - Dates representing concrete calendar days
 - Company or organization names referring to registered entities
-- Unique identifier strings that appear as numbered fields (e.g. document IDs, device IDs, any labeled “编号” fields); treat them as sensitive identifiers and mask the full value.
+- Structured document or transaction identifiers referenced by field names (for example invoice, contract, license, or registration codes); capture the entire alphanumeric value, including hyphens, slashes, or underscores.
+- Structured document or transaction identifiers referenced by field names (例如编号、代码、注册号、流水号等)，可统一标注为 id_number，除非明确属于发票号或营业执照号。
 
 
 Do not extract:
@@ -579,6 +625,12 @@ Important guidelines:
 - When parsing structured content (tables, forms), use nearby headers such as “单价(元)”, “总价(元)”, “Amount”, or “Price” to infer currency context and mask the numeric cell even if it contains only digits.
     - Example: given a row “| 液晶显示器 | 台 | 50 | 3299 | 164950 |” with headers “单价(元)” and “总价(元)”, you must output both “3299” and “164950” labelled as `amount`.
 - Always return only the sensitive value; exclude leading labels, field names, and punctuation markers.
+- Select the label that matches the field context (e.g. invoice_number, id_number, business_license) when extracting structured identifiers.
+
+Examples:
+- Input: "发票号：xxxxxxx" -> Output: [{{"text": "xxxxxxx", "label": "invoice_number"}}]
+- Input: "合同编号 \"xxxxxxxxx\"" -> Output: [{{"text": "xxxxxxxxx", "label": "id_number"}}]
+- Input: "统一社会信用代码: xxxxxxxxxxxxx" -> Output: [{{"text": "xxxxxxxxxxxx", "label": "business_license"}}]
 
 Return empty array [] if nothing matches.
 
@@ -1095,6 +1147,7 @@ class LLMEntityExtractor:
         end = entity.get("end")
 
         if isinstance(start, int) and isinstance(end, int) and 0 <= start < end <= len(segment):
+            text = segment[start:end]
             absolute_start = offset + start
             absolute_end = offset + end
         else:
@@ -1107,6 +1160,15 @@ class LLMEntityExtractor:
             absolute_start = offset + relative_start
             absolute_end = absolute_start + len(matched_text)
             text = matched_text
+
+        if label == "amount":
+            refined = self._refine_amount_text(text)
+            if refined:
+                rel_start, rel_end = refined
+                if rel_start >= 0 and rel_end > rel_start:
+                    absolute_start += rel_start
+                    text = text[rel_start:rel_end]
+                    absolute_end = absolute_start + len(text)
 
         return {
             "text": text,
@@ -1133,6 +1195,25 @@ class LLMEntityExtractor:
                 return relative_start, variant
 
         return None
+
+    def _refine_amount_text(self, text: str) -> Optional[Tuple[int, int]]:
+        if not text:
+            return None
+
+        numeric_pattern = re.compile(
+            r"[0-9０-９]+(?:[,，][0-9０-９]{3})*(?:[\.．][0-9０-９]+)?"
+            r"|[\.．][0-9０-９]+"
+        )
+        match = numeric_pattern.search(text)
+        if not match:
+            return None
+
+        start, end = match.start(), match.end()
+
+        # Trim trailing punctuation inside the match, e.g. commas or parentheses.
+        while end > start and text[end - 1] in "，,。．.）)；;":
+            end -= 1
+        return (start, end) if end > start else None
 
     def _generate_text_variants(self, text: str) -> List[str]:
         variants: set[str] = {text}
