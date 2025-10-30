@@ -560,7 +560,8 @@ Extract these types:
 - Government-issued IDs, passport numbers, or account identifiers
 - Passwords, passphrases, and other credential strings indicated by contextual labels or surrounding text; mask the entire value, including symbols
 - Addresses or location descriptions whenever a field signals address information; capture the complete value even if it spans multiple lines
-- Monetary amounts that combine numbers with currency or unit context
+- Monetary amounts that combine numbers with currency or unit context, including values where the currency/unit is provided by the surrounding label or table header
+- When working with tables or structured lists, treat columns whose headers include words such as “单价”, “总价”, “金额”, “价(元)”, “Amount”, “Price”, “Value”, “USD”, “RMB” as monetary context. Extract the numeric cell even if it contains only digits.
 - Dates representing concrete calendar days
 - Company or organization names referring to registered entities
 - Unique identifier strings that appear as numbered fields (e.g. document IDs, device IDs, any labeled “编号” fields); treat them as sensitive identifiers and mask the full value.
@@ -575,6 +576,8 @@ Do not extract:
 
 Important guidelines:
 - When a field implies address information, capture the entire address value, including multi-line entries.
+- When parsing structured content (tables, forms), use nearby headers such as “单价(元)”, “总价(元)”, “Amount”, or “Price” to infer currency context and mask the numeric cell even if it contains only digits.
+    - Example: given a row “| 液晶显示器 | 台 | 50 | 3299 | 164950 |” with headers “单价(元)” and “总价(元)”, you must output both “3299” and “164950” labelled as `amount`.
 - Always return only the sensitive value; exclude leading labels, field names, and punctuation markers.
 
 Return empty array [] if nothing matches.
