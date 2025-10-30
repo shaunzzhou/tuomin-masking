@@ -579,7 +579,8 @@ LABEL_OPTIONS = [
     "account_id",
     "password",
     "phone_number",
-    "id_number",
+    "identifier",
+    'id_number',
     "invoice_number",
     "business_license",
     "address",
@@ -608,6 +609,7 @@ Extract these types:
 - Dates representing concrete calendar days
 - Company or organization names referring to registered entities
 - Structured document or transaction identifiers referenced by field names (for example invoice, contract, license, or registration codes); capture the entire alphanumeric value, including hyphens, slashes, or underscores.
+- Structured document or transaction identifiers referenced by field names (例如编号、代码、注册号、流水号等)，可统一标注为 id_number，除非明确属于发票号或营业执照号。
 
 
 Do not extract:
