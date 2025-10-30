@@ -40,7 +40,7 @@ dependencies = [
     "addict>=2.4.0",
     "tqdm>=4.65.0",
     "httpx>=0.25.0",
-    "pymupdf>=1.23.0",
+    "pymupdf==1.26.5",
     "python-magic>=0.4.27",
     "pillow>=10.0.0",
     "pytesseract>=0.3.10",
