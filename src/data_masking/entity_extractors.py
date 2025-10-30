@@ -54,6 +54,8 @@ LABEL_OPTIONS = [
     "password",
     "phone_number",
     "id_number",
+    "invoice_number",
+    "business_license",
     "address",
     "email",
     "amount",
@@ -578,6 +580,8 @@ LABEL_OPTIONS = [
     "password",
     "phone_number",
     "id_number",
+    "invoice_number",
+    "business_license",
     "address",
     "email",
     "amount",
@@ -603,7 +607,7 @@ Extract these types:
 - Monetary amounts that combine numbers with currency or unit context
 - Dates representing concrete calendar days
 - Company or organization names referring to registered entities
-- Unique identifier strings that appear as numbered fields (e.g. document IDs, device IDs, any labeled “编号” fields); treat them as sensitive identifiers and mask the full value.
+- Structured document or transaction identifiers referenced by field names (for example invoice, contract, license, or registration codes); capture the entire alphanumeric value, including hyphens, slashes, or underscores.
 
 
 Do not extract:
@@ -616,6 +620,12 @@ Do not extract:
 Important guidelines:
 - When a field implies address information, capture the entire address value, including multi-line entries.
 - Always return only the sensitive value; exclude leading labels, field names, and punctuation markers.
+- Select the label that matches the field context (e.g. invoice_number, id_number, business_license) when extracting structured identifiers.
+
+Examples:
+- Input: "发票号：xxxxxxx" -> Output: [{{"text": "xxxxxxx", "label": "invoice_number"}}]
+- Input: "合同编号 \"xxxxxxxxx\"" -> Output: [{{"text": "xxxxxxxxx", "label": "id_number"}}]
+- Input: "统一社会信用代码: xxxxxxxxxxxxx" -> Output: [{{"text": "xxxxxxxxxxxx", "label": "business_license"}}]
 
 Return empty array [] if nothing matches.
 
