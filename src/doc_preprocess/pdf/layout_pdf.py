@@ -72,6 +72,14 @@ def _collect_page_chars(raw_blocks: Sequence[Dict[str, Any]] | None) -> List[Dic
     return page_chars
 
 
+def _rect_area(rect: fitz.Rect) -> float:
+    """Return the area of a rectangle with compatibility fallback."""
+    try:
+        return float(rect.get_area())  # type: ignore[attr-defined]
+    except AttributeError:  # PyMuPDF < 1.23 compatibility
+        return max(0.0, float(rect.x1 - rect.x0) * float(rect.y1 - rect.y0))
+
+
 def _extract_table_cell_char_meta(
     cell_bbox: Optional[List[float]],
     span_start: int,
@@ -83,7 +91,7 @@ def _extract_table_cell_char_meta(
         return []
 
     cell_rect = fitz.Rect(cell_bbox)
-    if cell_rect.get_area() <= 0:
+    if _rect_area(cell_rect) <= 0:
         return []
 
     candidates: List[tuple[Dict[str, Any], fitz.Rect]] = []
@@ -97,12 +105,12 @@ def _extract_table_cell_char_meta(
         if not char_rect.intersects(cell_rect):
             continue
         overlap = char_rect & cell_rect
-        if overlap.get_area() <= 0:
+        if _rect_area(overlap) <= 0:
             continue
-        base_area = char_rect.get_area()
+        base_area = _rect_area(char_rect)
         if base_area <= 0:
             continue
-        if overlap.get_area() / base_area < 0.5:
+        if _rect_area(overlap) / base_area < 0.5:
             continue
         candidates.append((entry, char_rect))
 
