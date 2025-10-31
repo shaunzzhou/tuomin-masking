@@ -207,6 +207,7 @@ class MaskingService:
                 "content": block.content,  # 只需要内容来识别实体
                 "block_id": block.block_id,  # 需要ID来标识block
                 "processing_type": block.processing_type,  # 需要区分text/image处理
+                "block_type": block.block_type,
                 # 为postprocess准备的格式特定数据
                 "postprocess_data": self._prepare_postprocess_data(block, processing_method)
             }

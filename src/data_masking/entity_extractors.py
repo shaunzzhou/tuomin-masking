@@ -115,8 +115,8 @@ class RegexPattern:
     flags: int = 0
 
     def compile(self) -> Tuple[str, re.Pattern[str]]:
-        """Return a compiled regex."""
-        return self.label, re.compile(self.expression, self.flags)
+        """Return a compiled regex with DOTALL enabled for cross-line matching."""
+        return self.label, re.compile(self.expression, self.flags | re.DOTALL)
 
 
 def _default_regex_patterns() -> List[RegexPattern]:
@@ -126,13 +126,13 @@ def _default_regex_patterns() -> List[RegexPattern]:
         # Contact details ----------------------------------------------------
         RegexPattern(
             label="phone_number",
-            expression=r"(?<!\d)(?:\+?86[- ]?)?1[3-9]\d{9}(?!\d)",
-            description="Chinese mainland mobile numbers",
+            expression=r"(?<!\d)(?:\+?86[\s-]?)?1[3-9](?:[\s-]?\d){9}(?!\d)",
+            description="Chinese mainland mobile numbers (allowing whitespace or hyphen separators)",
         ),
         RegexPattern(
             label="landline_number",
-            expression=r"(?<!\d)0\d{2,3}-?\d{7,8}(?!\d)",
-            description="Chinese landline numbers",
+            expression=r"(?<!\d)0\d{2,3}(?:[\s-]?\d){7,8}(?!\d)",
+            description="Chinese landline numbers (allowing whitespace or hyphen separators)",
         ),
         RegexPattern(
             label="email",
@@ -192,10 +192,15 @@ def _default_regex_patterns() -> List[RegexPattern]:
         RegexPattern(
             label="national_id",
             expression=(
-                r"\b\d{6}(?:19|20)\d{2}(?:0[1-9]|1[0-2])"
-                r"(?:0[1-9]|[12]\d|3[01])\d{3}[0-9Xx]\b"
+                r"\b"
+                r"\d{6}"
+                r"(?:[\s-]?(?:19|20)\d{2})"
+                r"(?:[\s-]?(?:0[1-9]|1[0-2]))"
+                r"(?:[\s-]?(?:0[1-9]|[12]\d|3[01]))"
+                r"(?:[\s-]?\d{3}[0-9Xx])"
+                r"\b"
             ),
-            description="Chinese citizen identification number",
+            description="Chinese citizen identification number allowing separators",
         ),
         RegexPattern(
             label="passport",
@@ -204,40 +209,40 @@ def _default_regex_patterns() -> List[RegexPattern]:
         ),
         RegexPattern(
             label="bank_card",
-            expression=r"(?<!\d)\d{16,19}(?!\d)",
-            description="Generic bank card numbers",
+            expression=r"(?<!\d)(?:\d[\s-]?){15,18}\d(?!\d)",
+            description="Generic bank card numbers allowing separators",
         ),
         RegexPattern(
             label="account_number",
-            expression=r"(?:账号|帐户|Account Number|Account No\.?)[：:]?\s*([A-Za-z0-9\-]{5,})",
+            expression=r"(?:账号|帐户|Account Number|Account No\.?)[：:]?\s*([A-Za-z0-9][A-Za-z0-9\s\-]{4,})",
             group=1,
-            description="Account numbers with keyword prefixes",
+            description="Account numbers with keyword prefixes allowing separators",
         ),
         RegexPattern(
             label="invoice_number",
             expression=(
                 r"(?:发票号|发票代码|Invoice No\.?|Invoice#)"
-                r"[：:]?\s*([A-Za-z0-9\-]{5,})"
+                r"[：:]?\s*([A-Za-z0-9][A-Za-z0-9\s\-]{4,})"
             ),
             group=1,
-            description="Invoice identifiers",
+            description="Invoice identifiers allowing separators",
         ),
         RegexPattern(
             label="id_number",
             expression=(
                 r"(?:合同编号|合同号|Contract No\.?|Contract Number)"
                 r"[：:]?\s*[“\"']?"
-                r"([A-Za-z0-9\-_/]{4,})"
+                r"([A-Za-z0-9\-_/\s]{4,})"
                 r"[”\"']?"
             ),
             group=1,
-            description="Contract numbers with keyword",
+            description="Contract numbers with keyword allowing separators",
         ),
         RegexPattern(
             label="business_license",
-            expression=r"(?:统一社会信用代码|Social Credit Code)[：:]?\s*([A-Za-z0-9]{8,18})",
+            expression=r"(?:统一社会信用代码|Social Credit Code)[：:]?\s*([A-Za-z0-9\s]{8,18})",
             group=1,
-            description="Chinese business licence number",
+            description="Chinese business licence number allowing whitespace",
         ),
         # Money / date -------------------------------------------------------
         RegexPattern(
@@ -376,8 +381,20 @@ def _default_regex_patterns() -> List[RegexPattern]:
             ),
             description="Compact date format YYYYMMDD",
         ),
-        # Address & organisation --------------------------------------------
-        # Note: Address detection is handled by LLM for better accuracy with multi-line addresses
+# Address & organisation --------------------------------------------
+# Note: Address detection is handled by LLM for better accuracy with multi-line addresses
+RegexPattern(
+    label="address",
+    expression=r"(?:地址|住址|registered address|address|所在地|contact address|联系地址)[：:]+\s*([^\n：:，。；;]{8,})",
+    group=1,
+    description="Single-line address following keywords with explicit colon",
+),
+RegexPattern(
+    label="address",
+    expression=r"(?:地址|住址|registered address|address|所在地|contact address|联系地址)[：:]+\s*([\s\S]{10,200}?)(?=(?:\n|$)(?:Contact|联系人|电话|TEL|Phone|$))",
+    group=1,
+    description="Multi-line address block ending before contact information",
+),
         
         RegexPattern(
             label="person_name",
@@ -605,12 +622,14 @@ Extract these types:
 - Government-issued IDs, passport numbers, or account identifiers
 - Passwords, passphrases, and other credential strings indicated by contextual labels or surrounding text; mask the entire value, including symbols
 - Addresses or location descriptions whenever a field signals address information; capture the complete value even if it spans multiple lines
-- Monetary amounts that combine numbers with currency or unit context, including values where the currency/unit is provided by the surrounding label or table header
-- When working with tables or structured lists, treat columns whose headers include words such as “单价”, “总价”, “金额”, “价(元)”, “Amount”, “Price”, “Value”, “USD”, “RMB” as monetary context. Extract the numeric cell even if it contains only digits.
-- Dates representing concrete calendar days
+- Monetary amounts only when the extracted text contains digits or numeric words together with currency context provided by labels, headers, or surrounding sentences.
+- When working with tables or structured lists, use headers such as “单价”, “总价”, “金额”, “价(元)”, “Amount”, “Price”, “Value”, “USD”, “RMB” only to confirm that the adjacent cell value is monetary. Return the cell value (numbers or number-plus-text) and never the header or placeholder.
+- Dates representing concrete calendar days (e.g. 2024-05-31, 31 May 2024). Ignore relative or conditional expressions that describe dates indirectly .
 - Company or organization names referring to registered entities
 - Structured document or transaction identifiers referenced by field names (for example invoice, contract, license, or registration codes); capture the entire alphanumeric value, including hyphens, slashes, or underscores.
 - Structured document or transaction identifiers referenced by field names (例如编号、代码、注册号、流水号等)，可统一标注为 id_number，除非明确属于发票号或营业执照号。
+
+Do not extract relative scheduling instructions such as "three business days after End Time", "within five (5) days of receipt", or similar phrases without an absolute calendar date.
 
 
 Do not extract:
@@ -618,6 +637,7 @@ Do not extract:
 - Currency symbols or units without accompanying numbers
 - Generic geographic references without detailed address context
 - Time spans or relative expressions that lack a specific date
+- Table headers, field labels, or placeholder tokens (e.g. “[ ]”, “-”, “N/A”) that do not include the actual sensitive value
 - Section headings, labels, or boilerplate text without sensitive content
 
 Important guidelines:
@@ -631,6 +651,8 @@ Examples:
 - Input: "发票号：xxxxxxx" -> Output: [{{"text": "xxxxxxx", "label": "invoice_number"}}]
 - Input: "合同编号 \"xxxxxxxxx\"" -> Output: [{{"text": "xxxxxxxxx", "label": "id_number"}}]
 - Input: "统一社会信用代码: xxxxxxxxxxxxx" -> Output: [{{"text": "xxxxxxxxxxxx", "label": "business_license"}}]
+- Input: "Total Amount: USD 12,500" -> Output: [{{"text": "USD 12,500", "label": "amount"}}]
+- Input: "Total Amount:" (with no number) -> Output: []
 
 Return empty array [] if nothing matches.
 

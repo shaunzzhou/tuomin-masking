@@ -68,6 +68,7 @@ def run_masking(content_list: List[Dict[str, Any]]) -> Dict[str, Any]:
             "block_id": item["block_id"],
             "content": item["content"],
             "processing_type": item["processing_type"],
+            "block_type": item.get("block_type", "paragraph"),
             "postprocess_data": item.get("postprocess_data") or {},
         }
         for item in content_list
@@ -93,6 +94,11 @@ def build_output_payload(
         detected_entities = item.get("detected_entities", [])
         original_item = blocks_by_id.get(block_id, {})
         original_text = item.get("content", "")
+        postprocess = original_item.get("postprocess_data") or {}
+        metadata = original_item.get("metadata") or {}
+        page_index = metadata.get("page_index")
+        if page_index is None:
+            page_index = postprocess.get("page_index")
         masked_text, masking_info = data_masker.mask_text_with_entities(
             original_text, detected_entities
         )
@@ -112,6 +118,8 @@ def build_output_payload(
                 "detected_entities": detected_entities,
                 "masked_content": masked_text,
                 "masking_info": masking_info,
+                "level": original_item.get("level"),
+                "page_index": page_index,
             }
         )
 
