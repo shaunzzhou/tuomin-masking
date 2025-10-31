@@ -52,6 +52,12 @@ uv run flake8 src/      # 静态检查
 - 调试脚本生成的 artefacts 位于 `data/dev_outputs/`、`data/debug/`。
 - 启用 `MASKING_LLM_ENTITY_LOG=1` 时，LLM 命中详情写入 `logs/llm_entities/`。
 
+## 开发调试脚本
+- `dev_scripts/debug_pdf_masking.py`：逐页检查 PDF 解析与遮挡结果，快速定位异常页面。
+- `dev_scripts/inspect_step_outputs.py`：串行打印 `MaskingService` 各阶段输出（ParsedDocument → content_list → entities → mask_result）。
+- `dev_scripts/export_content_list.py`：解析单个源文件并将 `content_list` 写入 CSV（可选 JSON），用于独立复现实体识别输入。
+- `dev_scripts/run_masking_from_csv.py`：读取 `content_list` CSV，直接运行 Regex+LLM 脱敏流程，输出带有遮挡详情的 JSON。
+
 ## 文档索引
 - `README.md`：用户级快速开始与功能概览。
 - `docs/readme.md`：流程与模块详细说明。

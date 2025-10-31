@@ -5,6 +5,7 @@
 
 import logging
 import os
+import re
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any, Dict, List, Optional, Tuple
@@ -72,6 +73,7 @@ class DocumentMasker:
                     'content': content,
                     'processing_type': processing_type,
                     'postprocess_data': postprocess_data,
+                    'block_type': item.get('block_type', 'paragraph'),
                     'index': i  # 保持原始顺序
                 }
                 
@@ -140,9 +142,13 @@ class DocumentMasker:
         block_id = item['block_id']
         content = item['content']
         
-        return self._two_stage_entity_detection(content, block_id)
+        return self._two_stage_entity_detection(
+            content,
+            block_id,
+            item.get('block_type', 'paragraph')
+        )
 
-    def _two_stage_entity_detection(self, content: str, block_id: str) -> List[Dict[str, Any]]:
+    def _two_stage_entity_detection(self, content: str, block_id: str, block_type: str) -> List[Dict[str, Any]]:
         """
         两阶段实体检测：regex -> LLM
         
@@ -198,7 +204,8 @@ class DocumentMasker:
         )
         
         # 阶段2: 准备LLM输入（用***替换regex实体）
-        llm_input_content = self._mask_regex_entities_for_llm(content, regex_entities)
+        masked_for_llm = self._mask_regex_entities_for_llm(content, regex_entities)
+        llm_input_content = self._prepare_llm_input(masked_for_llm, block_type)
         
         # 3. 记录LLM输入内容
         logger.debug(
@@ -272,6 +279,7 @@ class DocumentMasker:
         
         # 去重和排序
         all_entities = self._deduplicate_entities(all_entities)
+        all_entities = self._filter_invalid_entities(all_entities)
         all_entities.sort(key=lambda x: x.get('start', 0))
         
         # 6. 记录最终结果汇总（INFO级别 - 生产环境需要）
@@ -317,6 +325,93 @@ class DocumentMasker:
             )
         
         return all_entities
+
+    def _filter_invalid_entities(self, entities: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """
+        过滤掉明显无效的实体（例如仅包含表头文字的金额字段）
+        """
+        if not entities:
+            return entities
+
+        filtered: List[Dict[str, Any]] = []
+        currency_symbols = {'$', '¥', '￥', '£', '€', '₩', '₹', '₽'}
+
+        for entity in entities:
+            label = entity.get('label')
+            text = (entity.get('text') or '').strip()
+
+            if not text:
+                continue
+
+            if label == 'amount':
+                has_digit = any(ch.isdigit() for ch in text)
+                has_currency = any(ch in currency_symbols for ch in text)
+                if not (has_digit or has_currency):
+                    logger.debug(
+                        "filter.entity.skipped",
+                        extra={
+                            "payload": {
+                                "reason": "amount_without_numeric",
+                                "text": text,
+                                "label": label,
+                            }
+                        },
+                    )
+                    continue
+
+            if label == 'email':
+                lower_text = text.lower()
+                if '@' not in text or lower_text in {'email', 'e-mail'}:
+                    logger.debug(
+                        "filter.entity.skipped",
+                        extra={
+                            "payload": {
+                                "reason": "email_without_address",
+                                "text": text,
+                                "label": label,
+                            }
+                        },
+                    )
+                    continue
+
+            if label in {'address', 'wallet_address'}:
+                if not self._looks_like_address(text, label):
+                    logger.debug(
+                        "filter.entity.skipped",
+                        extra={
+                            "payload": {
+                                "reason": "address_not_structured",
+                                "text": text,
+                                "label": label,
+                            }
+                        },
+                    )
+                    continue
+
+            filtered.append(entity)
+
+        return filtered
+
+    def _looks_like_address(self, text: str, label: str) -> bool:
+        """
+        判断文本是否像真实的地址/钱包地址，避免将纯标签误判为实体
+        """
+        if not text:
+            return False
+
+        stripped = text.replace("\n", " ").strip()
+        if len(stripped) < 8:
+            return False
+
+        has_digit = any(ch.isdigit() for ch in stripped)
+        has_letter = any(ch.isalpha() for ch in stripped)
+        has_delimiter = any(ch in {',', ';', '#', '-', '/', '\\'} for ch in stripped)
+
+        if label == 'wallet_address':
+            alnum_ratio = sum(ch.isalnum() for ch in stripped) / len(stripped)
+            return has_letter and has_digit and alnum_ratio > 0.6 and len(stripped.replace(' ', '')) >= 12
+
+        return (has_digit and has_letter) or has_delimiter
     
     def _mask_regex_entities_for_llm(self, content: str, regex_entities: List[Dict[str, Any]]) -> str:
         """
@@ -330,6 +425,33 @@ class DocumentMasker:
                 masked_content = masked_content.replace(original_text, mask_token)
         
         return masked_content
+
+    def _prepare_llm_input(self, content: str, block_type: str) -> str:
+        """
+        根据块类型准备要送入 LLM 的文本
+        """
+        if not content:
+            return content
+
+        normalized = content.replace("\r\n", "\n")
+        normalized = self._compact_field_separators(normalized)
+        if block_type == "table":
+            return normalized
+
+        return normalized.replace("\n", " <BR> ")
+
+    def _compact_field_separators(self, text: str) -> str:
+        """将换行拆开的字段名与值重新合并，便于 LLM 识别。"""
+        if not text:
+            return text
+
+        # 例如 "Registered Address\n: ..." -> "Registered Address: ..."
+        text = re.sub(r"([^\s:：,，]{2,50})\s*(?:\r?\n)+\s*([:：,，])\s*", r"\1\2 ", text)
+
+        # 例如 "Registered Address:\nvalue" -> "Registered Address: value"
+        text = re.sub(r"([:：,，])\s*(?:\r?\n)+\s*", r"\1 ", text)
+
+        return text
     
     def _map_llm_entities_to_original(self, original_content: str, llm_input: str, 
                                     llm_entities: List[Dict[str, Any]], 
@@ -343,6 +465,7 @@ class DocumentMasker:
             llm_start = llm_entity.get('start', 0)
             llm_end = llm_entity.get('end', 0)
             llm_text = llm_entity.get('text', '')
+            llm_text = llm_text.replace('<BR>', '\n')
             
             # 在原始文本中查找相同的文本
             # 注意：如果LLM看到的是"OMC Chambers, Wickhams Cay 1"（空格连接）
@@ -415,11 +538,7 @@ class DocumentMasker:
         """
         直接调用LLM提取实体，不分段处理
         """
-        # 保存原始内容用于实体位置映射
-        original_content = content
-        
-        # 将换行符替换为空格，帮助LLM更好地理解跨行内容（如地址）
-        llm_content = content.replace('\n', ' ')
+        llm_content = content
         
         # 如果内容太长，截断处理
         if len(llm_content) > self.max_llm_length:
@@ -446,6 +565,16 @@ class DocumentMasker:
                 normalized = llm_extractor._normalise_llm_entity(entity, llm_content, 0)
                 if normalized:
                     normalized_entities.append(normalized)
+            if normalized_entities:
+                logger.debug(
+                    "llm.direct.entities",
+                    extra={
+                        "payload": {
+                            "entities": normalized_entities,
+                            "preview": llm_content[:120],
+                        }
+                    },
+                )
             
             return normalized_entities
             
