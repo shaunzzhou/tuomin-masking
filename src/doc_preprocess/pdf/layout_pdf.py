@@ -308,6 +308,8 @@ def _build_table_block(
     content_parts: List[str] = []
     cursor = 0
 
+    combined_char_spans: List[Dict[str, Any]] = []
+
     for row_index, row in enumerate(rows):
         row_texts = extracted[row_index] if row_index < len(extracted) else []
         row_builder: List[str] = []
@@ -359,6 +361,32 @@ def _build_table_block(
                         char_meta.append({"bbox": char_box, "original_char": ch, "line_index": 0})
                         cur += advance
                 if char_meta:
+                    char_cursor = span_start
+                    for meta in char_meta:
+                        bbox_meta = meta.get("bbox")
+                        if not bbox_meta or len(bbox_meta) != 4:
+                            continue
+                        char_value = meta.get("original_char")
+                        if char_value is None or char_value == "":
+                            char_value = meta.get("char", "")
+                        char_str = str(char_value) if char_value is not None else ""
+                        length = len(char_str) if char_str else 1
+                        meta["char"] = char_str
+                        meta["start"] = char_cursor
+                        meta["end"] = char_cursor + length
+                        meta["cell_id"] = cell_id
+                        meta["line_index"] = int(meta.get("line_index", 0))
+                        combined_char_spans.append(
+                            {
+                                "char": char_str,
+                                "start": meta["start"],
+                                "end": meta["end"],
+                                "bbox": bbox_meta,
+                                "line_index": meta["line_index"],
+                                "cell_id": cell_id,
+                            }
+                        )
+                        char_cursor += length
                     cell_info["char_meta"] = char_meta
             table_cells_meta.append(cell_info)
             table_cell_map[cell_id] = cell_info
@@ -387,7 +415,7 @@ def _build_table_block(
         "page_index": page_index,
         "is_table": True,
         "spans": spans_meta,
-        "char_spans": [],
+        "char_spans": combined_char_spans,
         "table_bbox": _round_bbox(table.bbox),
         "table_cells": table_cells_meta,
         "table_cell_map": table_cell_map,
