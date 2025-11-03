@@ -437,23 +437,3 @@ class PaddleOCRImageParser:
 
         logger.info("PaddleOCR图像API配置验证通过")
         return True
-
-
-
-    def get_supported_formats(self) -> List[str]:
-        """获取支持的图像格式列表"""
-        return list(self.supported_formats)
-
-
-
-    def get_processing_stats(self) -> Dict[str, Any]:
-        """获取处理器统计信息"""
-        return {
-            "parser_type": "paddle_ocr_image",
-            "supported_formats": self.get_supported_formats(),
-            "max_file_size": self.max_image_size,
-            "min_confidence_threshold": self.min_confidence_threshold,
-            "api_url": self.api_url,
-            "timeout_seconds": self.timeout.read,
-            "max_retries": self.max_retries
-        }

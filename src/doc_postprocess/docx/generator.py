@@ -38,7 +38,6 @@ class DOCXGenerator(BaseDocumentGenerator):
         """
         try:
             from docx import Document
-            from docx.shared import Inches
         except ImportError:
             logger.error("python-docx未安装, 无法生成DOCX文档")
             raise ImportError("需要安装python-docx: pip install python-docx")

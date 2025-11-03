@@ -3,14 +3,10 @@
 用于将整行文本的坐标细分为单个字符或词语的坐标
 """
 
-import re
 import os
-import base64
 import logging
-import json
-import requests
-from typing import Dict, List, Tuple, Any, Optional
-from PIL import Image, ImageFont
+from typing import Dict, List, Tuple, Any
+from PIL import ImageFont
 
 logger = logging.getLogger(__name__)
 

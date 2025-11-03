@@ -14,7 +14,6 @@ class OutputFormat(Enum):
     PDF = "pdf"
     WORD = "docx"
     IMAGE = "image"
-    MARKDOWN = "markdown"
     PPTX = "pptx"
 
 
