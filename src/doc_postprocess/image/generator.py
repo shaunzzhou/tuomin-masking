@@ -10,7 +10,6 @@ from datetime import datetime
 
 from ..core.base_generator import BaseDocumentGenerator
 from src.core.schemas import MaskingResult
-from .masking_converter import MaskingResultToImageConverter
 from .postprocessor import ImagePostProcessor
 
 logger = logging.getLogger(__name__)
@@ -22,7 +21,6 @@ class ImageGenerator(BaseDocumentGenerator):
     def __init__(self, output_base_dir: Path, upload_base_dir: Path):
         """初始化图像生成器"""
         super().__init__(output_base_dir)
-        self.masking_converter = MaskingResultToImageConverter()
         self.postprocessor = ImagePostProcessor()
         self.upload_base_dir = Path(upload_base_dir).resolve()
 

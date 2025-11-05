@@ -8,7 +8,6 @@ import logging
 from typing import List, Dict, Any, Tuple, Optional
 from pathlib import Path
 from PIL import Image, ImageFilter
-import numpy as np
 
 from .character_mapper import CharacterCoordinateMapper
 
@@ -20,7 +19,6 @@ class ImageMaskGenerator:
 
     def __init__(self):
         """初始化遮挡生成器"""
-        self.supported_formats = {'.jpg', '.jpeg', '.png', '.bmp', '.tiff', '.webp'}
         self.default_blur_radius = 15
 
         # 初始化字符级坐标映射器，传递PaddleOCR配置

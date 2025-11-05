@@ -4,7 +4,6 @@
 
 from .generator import ImageGenerator
 from .postprocessor import ImagePostProcessor, ImageMaskGenerator
-from .masking_converter import MaskingResultToImageConverter
 from .character_mapper import CharacterCoordinateMapper
 
-__all__ = ['ImageGenerator', 'ImagePostProcessor', 'ImageMaskGenerator', 'MaskingResultToImageConverter', 'CharacterCoordinateMapper']
+__all__ = ['ImageGenerator', 'ImagePostProcessor', 'ImageMaskGenerator', 'CharacterCoordinateMapper']

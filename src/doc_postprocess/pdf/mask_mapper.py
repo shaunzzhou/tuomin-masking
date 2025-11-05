@@ -2,12 +2,9 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import logging
 from difflib import SequenceMatcher
-import json
-from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Tuple
+from typing import Dict, Iterable, List, Optional, Tuple, Any
 
 import fitz  # PyMuPDF
 
@@ -27,7 +24,6 @@ def _map_table_masks(
     """Specialised mapping for table blocks using cell metadata."""
     metadata = source_block.metadata or {}
     cells: List[Dict[str, Any]] = metadata.get("table_cells") or []
-    cell_map: Dict[str, Dict[str, Any]] = metadata.get("table_cell_map") or {}
 
     # Build a quick lookup by (start, end) when cell_id not supplied.
     range_map: Dict[Tuple[int, int], Dict[str, Any]] = {}
