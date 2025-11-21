@@ -20,6 +20,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libxrender1 \
     libgl1 \
     libreoffice \
+    curl \
   && rm -rf /var/lib/apt/lists/*
 
 RUN pip install --upgrade pip
