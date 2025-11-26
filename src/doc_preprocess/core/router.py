@@ -164,9 +164,9 @@ class ProcessingRouter:
         return parsed
 
     async def _augment_with_image_ocr(
-        self,
-        parsed_document: ParsedDocument | None,
-        file_path: str,
+            self,
+            parsed_document: ParsedDocument | None,
+            file_path: str,
     ) -> ParsedDocument | None:
         if not parsed_document or not parsed_document.document_blocks:
             return parsed_document
@@ -260,9 +260,9 @@ class ProcessingRouter:
         return parsed_document
 
     def _materialise_pdf_image(
-        self,
-        pdf_doc: fitz.Document,
-        xref: int,
+            self,
+            pdf_doc: fitz.Document,
+            xref: int,
     ) -> Tuple[str, Dict[str, Any]] | None:
         try:
             image_info = pdf_doc.extract_image(xref)
@@ -286,8 +286,8 @@ class ProcessingRouter:
         return tmp_file.name, image_info
 
     def _build_image_ocr_payload(
-        self,
-        ocr_result: ParsedDocument | None,
+            self,
+            ocr_result: ParsedDocument | None,
     ) -> Tuple[str, List[Dict[str, Any]], float]:
         if not ocr_result or not ocr_result.document_blocks:
             return "", [], 0.0
@@ -361,9 +361,9 @@ class ProcessingRouter:
         return full_text, segments, average_confidence
 
     async def _augment_docx_image_blocks(
-        self,
-        parsed_document: ParsedDocument,
-        docx_images: Dict[str, Dict[str, Any]],
+            self,
+            parsed_document: ParsedDocument,
+            docx_images: Dict[str, Dict[str, Any]],
     ) -> ParsedDocument:
         if not parsed_document or not parsed_document.document_blocks:
             return parsed_document
@@ -418,9 +418,9 @@ class ProcessingRouter:
         return parsed_document
 
     async def _run_docx_image_ocr(
-        self,
-        cache_key: str,
-        image_payload: Dict[str, Any],
+            self,
+            cache_key: str,
+            image_payload: Dict[str, Any],
     ) -> Optional[Dict[str, Any]]:
         blob = image_payload.get("blob")
         if not blob:
@@ -668,6 +668,7 @@ class ProcessingRouter:
             document_info=document_info,
             processing_stats=processing_stats,
             warnings=[],
+            file_type="docx"
         )
 
         if docx_images:
@@ -791,6 +792,7 @@ class ProcessingRouter:
             document_info=document_info,
             processing_stats=processing_stats,
             warnings=[],
+            file_type="pptx"
         )
 
     async def _process_ppt_file(self, file_path: str) -> ParsedDocument:

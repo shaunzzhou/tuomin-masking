@@ -33,7 +33,7 @@ install_dependencies() {
 launch_service() {
     export PYTHONPATH="${ROOT_DIR}:${PYTHONPATH:-}"
     export LOG_FORMAT="${LOG_FORMAT:-plain}"
-    export API_KEYS="${API_KEYS:-dev-local-key}"
+#    export API_KEYS="${API_KEYS:-dev-local-key}"
     export UPLOAD_DIR="${UPLOAD_DIR:-${ROOT_DIR}/data/uploads}"
     export OUTPUT_DIR="${OUTPUT_DIR:-${ROOT_DIR}/data/outputs}"
 

@@ -81,10 +81,10 @@ def _rect_area(rect: fitz.Rect) -> float:
 
 
 def _extract_table_cell_char_meta(
-    cell_bbox: Optional[List[float]],
-    span_start: int,
-    span_end: int,
-    page_chars: List[Dict[str, Any]] | None,
+        cell_bbox: Optional[List[float]],
+        span_start: int,
+        span_end: int,
+        page_chars: List[Dict[str, Any]] | None,
 ) -> List[Dict[str, Any]]:
     """Return real char bbox list intersecting a table cell."""
     if not cell_bbox or not page_chars:
@@ -142,10 +142,10 @@ def _extract_table_cell_char_meta(
 
 
 def _build_text_block(
-    block: Dict[str, Any],
-    raw_block: Optional[Dict[str, Any]],
-    page_index: int,
-    block_id: str,
+        block: Dict[str, Any],
+        raw_block: Optional[Dict[str, Any]],
+        page_index: int,
+        block_id: str,
 ) -> DocumentBlock | None:
     lines = block.get("lines", [])
     if not lines:
@@ -261,7 +261,7 @@ def _build_image_blocks(page: fitz.Page, page_index: int, base_id: str) -> List[
         placements = page.get_image_info(xref)
         for placement_idx, placement in enumerate(placements):
             bbox = placement.get("bbox")
-            block_id = f"{base_id}_image{img_idx+1}_{placement_idx+1}"
+            block_id = f"{base_id}_image{img_idx + 1}_{placement_idx + 1}"
             coordinates = {
                 "page": page_index,
                 "bbox": _round_bbox(bbox) if bbox else None,
@@ -293,10 +293,10 @@ def _build_image_blocks(page: fitz.Page, page_index: int, base_id: str) -> List[
 
 
 def _build_table_block(
-    table: "pymupdf_table.Table",  # type: ignore[name-defined]
-    page_index: int,
-    block_id: str,
-    page_chars: List[Dict[str, Any]] | None,
+        table: "pymupdf_table.Table",  # type: ignore[name-defined]
+        page_index: int,
+        block_id: str,
+        page_chars: List[Dict[str, Any]] | None,
 ) -> DocumentBlock:
     """Construct DocumentBlock for a PyMuPDF table."""
     rows = table.rows  # TableRow objects
@@ -480,7 +480,7 @@ class LayoutPDFParser:
                     if tables:
                         page_chars = _collect_page_chars(raw_blocks)
                     for table_idx, table_obj in enumerate(tables):
-                        block_id = f"page{page_index+1}_table{table_idx+1}"
+                        block_id = f"page{page_index + 1}_table{table_idx + 1}"
                         try:
                             table_block = _build_table_block(table_obj, page_index, block_id, page_chars)
                         except Exception as exc:  # pragma: no cover - defensive
@@ -506,7 +506,7 @@ class LayoutPDFParser:
 
                 for block_idx, block in enumerate(blocks):
                     block_type = block.get("type", 0)
-                    block_id = f"page{page_index+1}_block{block_idx+1}"
+                    block_id = f"page{page_index + 1}_block{block_idx + 1}"
                     raw_block = raw_blocks[block_idx] if block_idx < len(raw_blocks) else None
                     if block_type == 0:
                         bbox = block.get("bbox")
@@ -526,7 +526,7 @@ class LayoutPDFParser:
                         continue
 
                 # Collect image placements regardless of text availability.
-                image_blocks = _build_image_blocks(page, page_index, f"page{page_index+1}")
+                image_blocks = _build_image_blocks(page, page_index, f"page{page_index + 1}")
                 for image_block in image_blocks:
                     bbox = image_block.coordinates.get("bbox") if image_block.coordinates else None
                     rect = fitz.Rect(bbox) if bbox else None
@@ -538,7 +538,7 @@ class LayoutPDFParser:
                 if not any(item[2].processing_type == "text" for item in page_items):
                     plain_text = page.get_text().strip()
                     if plain_text:
-                        block_id = f"page{page_index+1}_fallback"
+                        block_id = f"page{page_index + 1}_fallback"
                         coordinates = {"page": page_index, "bbox": None}
                         metadata = {
                             "source": "layout_pdf_fallback",
@@ -593,6 +593,7 @@ class LayoutPDFParser:
             document_info=document_info,
             processing_stats=processing_stats,
             warnings=[],
+            file_type="pdf"
         )
 
 
