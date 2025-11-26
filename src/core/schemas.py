@@ -27,8 +27,6 @@ class DocumentBlock:
     confidence: float = 1.0  # 解析置信度
     metadata: Optional[Dict[str, Any]] = None  # 额外信息
 
-
-
     def to_dict(self) -> Dict[str, Any]:
         """转换为字典格式"""
         result = {
@@ -45,8 +43,6 @@ class DocumentBlock:
             result["metadata"] = self.metadata
         return result
 
-
-
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'DocumentBlock':
         """从字典创建实例"""
@@ -62,7 +58,6 @@ class DocumentBlock:
         )
 
 
-
 # 文档解析器输出格式
 @dataclass
 class ParsedDocument:
@@ -72,8 +67,7 @@ class ParsedDocument:
     document_info: Dict[str, Any]
     processing_stats: Dict[str, Any]
     warnings: List[str] = None
-
-
+    file_type: str = None
 
     def to_dict(self) -> Dict[str, Any]:
         """转换为字典格式"""
@@ -84,8 +78,6 @@ class ParsedDocument:
             "processing_stats": self.processing_stats,
             "warnings": self.warnings or []
         }
-
-
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'ParsedDocument':
@@ -98,7 +90,6 @@ class ParsedDocument:
             processing_stats=data["processing_stats"],
             warnings=data.get("warnings", [])
         )
-
 
 
 # 脱敏后的文档块格式
@@ -125,15 +116,11 @@ class MaskedBlock:
     original_content: str = ""  # 原始内容
     recovery_data: Optional[Dict[str, Any]] = None  # 恢复所需的额外数据
 
-
-
     def __post_init__(self):
         if self.mask_regions is None:
             self.mask_regions = []
         if self.entities_in_block is None:
             self.entities_in_block = []
-
-
 
     def to_dict(self) -> Dict[str, Any]:
         """转换为字典格式"""
@@ -156,8 +143,6 @@ class MaskedBlock:
             result["recovery_data"] = self.recovery_data
         return result
 
-
-
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'MaskedBlock':
         """从字典创建实例"""
@@ -175,7 +160,6 @@ class MaskedBlock:
             original_content=data.get("original_content", ""),
             recovery_data=data.get("recovery_data")
         )
-
 
 
 # 单条脱敏记录
@@ -199,13 +183,9 @@ class MaskingRecord:
     masking_rule: str = "default"  # 使用的脱敏规则
     created_at: str = ""  # 创建时间
 
-
-
     def __post_init__(self):
         if not self.created_at:
             self.created_at = datetime.now().isoformat()
-
-
 
     def to_dict(self) -> Dict[str, Any]:
         """转换为字典格式"""
@@ -225,8 +205,6 @@ class MaskingRecord:
             result["mask_region"] = self.mask_region
         return result
 
-
-
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'MaskingRecord':
         """从字典创建实例"""
@@ -244,7 +222,6 @@ class MaskingRecord:
         )
 
 
-
 # 脱敏处理器输出格式
 @dataclass
 class MaskingResult:
@@ -256,13 +233,9 @@ class MaskingResult:
     document_info: Dict[str, Any]  # 来自ParsedDocument
     warnings: List[str] = None
 
-
-
     def __post_init__(self):
         if self.warnings is None:
             self.warnings = []
-
-
 
     def to_dict(self) -> Dict[str, Any]:
         """转换为字典格式"""
@@ -274,8 +247,6 @@ class MaskingResult:
             "document_info": self.document_info,
             "warnings": self.warnings
         }
-
-
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'MaskingResult':
@@ -292,7 +263,6 @@ class MaskingResult:
         )
 
 
-
 # API响应格式
 @dataclass
 class ApiResponse:
@@ -303,16 +273,12 @@ class ApiResponse:
     warnings: List[str] = None
     request_id: str = ""
 
-
-
     def __post_init__(self):
         if self.warnings is None:
             self.warnings = []
         if not self.request_id:
             import uuid
             self.request_id = str(uuid.uuid4())
-
-
 
     def to_dict(self) -> Dict[str, Any]:
         """转换为字典格式"""
@@ -327,8 +293,6 @@ class ApiResponse:
             result["warnings"] = self.warnings
         return result
 
-
-
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'ApiResponse':
         """从字典创建实例"""
@@ -341,7 +305,6 @@ class ApiResponse:
         )
 
 
-
 # 错误响应格式
 @dataclass
 class ErrorResponse:
@@ -351,16 +314,12 @@ class ErrorResponse:
     request_id: str = ""
     timestamp: str = ""
 
-
-
     def __post_init__(self):
         if not self.request_id:
             import uuid
             self.request_id = str(uuid.uuid4())
         if not self.timestamp:
             self.timestamp = datetime.now().isoformat()
-
-
 
     def to_dict(self) -> Dict[str, Any]:
         """转换为字典格式"""
@@ -371,17 +330,15 @@ class ErrorResponse:
             "timestamp": self.timestamp
         }
 
-
-
     @classmethod
     def create_error(
-        cls, 
-        code: str, 
-        message: str, 
-        details: str = "",
-        component: str = "", 
-        suggestion: str = "",
-        recoverable: bool = True
+            cls,
+            code: str,
+            message: str,
+            details: str = "",
+            component: str = "",
+            suggestion: str = "",
+            recoverable: bool = True
     ) -> 'ErrorResponse':
         """创建标准错误响应"""
         error_data = {
@@ -393,7 +350,6 @@ class ErrorResponse:
             "recoverable": recoverable
         }
         return cls(error=error_data)
-
 
 
 # 错误代码常量
@@ -411,7 +367,6 @@ class ErrorCodes:
     MISSING_API_KEY = "MISSING_API_KEY"
     INVALID_API_KEY = "INVALID_API_KEY"
     UNEXPECTED_ERROR = "UNEXPECTED_ERROR"
-
 
 
 # 错误消息映射

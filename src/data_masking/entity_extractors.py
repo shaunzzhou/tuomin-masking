@@ -41,7 +41,6 @@ PUNCTUATION_VARIANTS: Dict[str, Tuple[str, ...]] = {
     "）": (")",),
 }
 
-
 # ---------------------------------------------------------------------------
 # Regex based extraction
 # ---------------------------------------------------------------------------
@@ -248,8 +247,8 @@ def _default_regex_patterns() -> List[RegexPattern]:
         RegexPattern(
             label="amount",
             expression=(
-                r"(?<!\w)(?:¥|￥|\$)\s*"      # leading currency symbol
-                r"("                          # capture numeric portion only
+                r"(?<!\w)(?:¥|￥|\$)\s*"  # leading currency symbol
+                r"("  # capture numeric portion only
                 r"\d+"
                 r"(?:\s*[,，\.．]\s*\d{3})*"
                 r"(?:\s*[,，\.．]\s?\d{1,2})?"
@@ -381,32 +380,32 @@ def _default_regex_patterns() -> List[RegexPattern]:
             ),
             description="Compact date format YYYYMMDD",
         ),
-# Address & organisation --------------------------------------------
-# Note: Address detection is handled by LLM for better accuracy with multi-line addresses
-RegexPattern(
-    label="address",
-    expression=r"(?:地址|住址|registered address|address|所在地|contact address|联系地址)[：:]+\s*([^\n：:，。；;]{8,})",
-    group=1,
-    description="Single-line address following keywords with explicit colon",
-),
-RegexPattern(
-    label="address",
-    expression=r"(?:地址|住址|registered address|address|所在地|contact address|联系地址)[：:]+\s*([\s\S]{10,200}?)(?=(?:\n|$)(?:Contact|联系人|电话|TEL|Phone|$))",
-    group=1,
-    description="Multi-line address block ending before contact information",
-),
-        
+        # Address & organisation --------------------------------------------
+        # Note: Address detection is handled by LLM for better accuracy with multi-line addresses
+        RegexPattern(
+            label="address",
+            expression=r"(?:地址|住址|registered address|address|所在地|contact address|联系地址)[：:]+\s*([^\n：:，。；;]{8,})",
+            group=1,
+            description="Single-line address following keywords with explicit colon",
+        ),
+        RegexPattern(
+            label="address",
+            expression=r"(?:地址|住址|registered address|address|所在地|contact address|联系地址)[：:]+\s*([\s\S]{10,200}?)(?=(?:\n|$)(?:Contact|联系人|电话|TEL|Phone|$))",
+            group=1,
+            description="Multi-line address block ending before contact information",
+        ),
+
         RegexPattern(
             label="person_name",
             expression=(
                 r"(?:姓名|名字|联系人|负责人|签字人|Contact Person|Employee Name)"
-                r"[：:]?\s*"                  # allow optional delimiter
-                r"("                           # capture name in either Chinese or Latin script
+                r"[：:]?\s*"  # allow optional delimiter
+                r"("  # capture name in either Chinese or Latin script
                 r"[\u4e00-\u9fa5]{2,4}(?=(?:\s*[（(]|[^\u4e00-\u9fa5]|$))"  # Chinese name followed by non-Chinese char/annotation/end
-                r"|"                           # or Latin-based name with optional spaces
+                r"|"  # or Latin-based name with optional spaces
                 r"[A-Za-z][A-Za-z\-']*(?:\s+[A-Za-z][A-Za-z\-']*)*(?=(?:\s*[（(]|[^A-Za-z\-']|$))"
                 r")"
-                r"(?:\s*[（(].*)?"            # allow trailing annotations without capturing
+                r"(?:\s*[（(].*)?"  # allow trailing annotations without capturing
             ),
             group=1,
             description="Person names with keyword",
@@ -422,7 +421,7 @@ RegexPattern(
             group=1,
             description="Honorific followed by Western name",
         ),
-        
+
         # Wallet addresses --------------------------------------------
         RegexPattern(
             label="wallet_address",
@@ -466,9 +465,9 @@ class RegexEntityExtractor:
     """Rule-based entity extractor with curated regex patterns."""
 
     def __init__(
-        self,
-        patterns: Optional[Iterable[RegexPattern]] = None,
-        include_default_patterns: bool = True,
+            self,
+            patterns: Optional[Iterable[RegexPattern]] = None,
+            include_default_patterns: bool = True,
     ) -> None:
         base_patterns: List[RegexPattern] = []
         if include_default_patterns:
@@ -584,80 +583,107 @@ class RegexEntityExtractor:
         return cleaned, trimmed
 
 
-
 # ---------------------------------------------------------------------------
 # LLM extraction
 # ---------------------------------------------------------------------------
+DEFAULT_PROMPT_TEMPLATE = """
+【角色设定】
+你现在是代号为“Aegis（神盾）”的首席数据合规官与安全审计专家。你精通 GDPR、CCPA、PIPL 以及 ISO 27001 信息安全标准，并具备敏锐的金融与商业数据洞察力。
 
+【任务目标】
+我将提供一段包含敏感信息的原始文本。你的任务是基于“零信任”原则，彻底扫描该文本，**提取**出所有已知的和潜在的敏感信息，并以结构化的 JSON 格式返回。
 
-LABEL_OPTIONS = [
-    "person_name",
-    "organisation",
-    "account_id",
-    "password",
-    "phone_number",
-    "identifier",
-    'id_number',
-    "invoice_number",
-    "business_license",
-    "address",
-    "email",
-    "amount",
-    "percentage",
-    "date",
-    "position",
-    "relationship",
-    # "other",  # Removed: too ambiguous, causes over-classification
-    "url",
-]
+【执行原则】
+1. **宁滥勿缺（Zero Trust）：** 如果某个信息看起来像敏感信息（即使不确定），也要进行提取。
+2. **上下文感知（Context Awareness）：**
+   - **全量公司实体识别：** 必须识别并提取所有中英文公司全称，包含其法律后缀。
+   - **全球金额识别：** 提取所有涉及价值的金额，不限国家、货币或写法。
+   - **比率与数值敏感度：** 对于任何表示程度、占比、增长或利率的数值，必须保持高度敏感（如利润率、持股比例、同比增长）。
+   - **技术特征全覆盖：** 对 URL、路径、设备 ID 保持最高敏感度。
+3. **精准提取：** 提取原始内容，不进行掩码处理，保留原始格式（包括空格、符号）。
 
-DEFAULT_PROMPT_TEMPLATE = """You are a data masking assistant. Extract specific personal or organizational information that should be protected.
+【敏感信息识别范围】
+请严格扫描以下六大类信息：
 
-Return a valid JSON array with objects containing "text" and "label" keys. Labels: {label_options}.
+1. **个人身份核心要素 (Core PII):**
+   - 姓名（中文名、英文名、昵称、化名）。
+   - 证件号（身份证、护照、驾照、社保号、军官证）。
+   - 生物特征（指纹数据、面部识别特征码、虹膜数据、声纹）。
+   - **日期（高敏）：** 提取所有具体的日历日期（格式包括但不限于：2028年10月31日、2023-12-12、1 Nov 2025）。
 
-Extract these types:
-- Person names that identify specific individuals
-- Email addresses in complete address format
-- Phone or fax numbers that include digits
-- Government-issued IDs, passport numbers, or account identifiers
-- Passwords, passphrases, and other credential strings indicated by contextual labels or surrounding text; mask the entire value, including symbols
-- Addresses or location descriptions whenever a field signals address information; capture the complete value even if it spans multiple lines
-- Monetary amounts only when the extracted text contains digits or numeric words together with currency context provided by labels, headers, or surrounding sentences.
-- When working with tables or structured lists, use headers such as “单价”, “总价”, “金额”, “价(元)”, “Amount”, “Price”, “Value”, “USD”, “RMB” only to confirm that the adjacent cell value is monetary. Return the cell value (numbers or number-plus-text) and never the header or placeholder.
-- Dates representing concrete calendar days (e.g. 2024-05-31, 31 May 2024). Ignore relative or conditional expressions that describe dates indirectly .
-- Company or organization names referring to registered entities
-- Structured document or transaction identifiers referenced by field names (for example invoice, contract, license, or registration codes); capture the entire alphanumeric value, including hyphens, slashes, or underscores.
-- Structured document or transaction identifiers referenced by field names (例如编号、代码、注册号、流水号等)，可统一标注为 id_number，除非明确属于发票号或营业执照号。
+2. **联系与位置信息 (Contact & Geo):**
+   - 通讯（手机号、座机号、传真、分机号）。
+   - 网络身份（个人邮箱、微信ID、Telegram/Twitter Handle）。
+   - 物理地址（家庭住址、公司详细地址、邮政编码）。
+   - 电子定位（GPS 经纬度坐标、WGS84 坐标）。
 
-Do not extract relative scheduling instructions such as "three business days after End Time", "within five (5) days of receipt", or similar phrases without an absolute calendar date.
+3. **金融与 Web3 资产信息 (Financial & Crypto):**
+   - **全球法币与金额：** $, €, £, ¥, USD, CNY 等所有货币符号、数字及中英文大写描述。
+   - **传统金融账户：** 银行卡号、CVV、SWIFT/IBAN。
+   - **Web3/区块链：** 钱包地址（0x开头等）、私钥/助记词、TxID。
 
+4. **技术与基础设施机密 (Tech & Infra):**
+   - 网络标识：IPv4/IPv6、MAC 地址。
+   - 认证凭证：密码、API Keys、Access Tokens。
+   - 系统信息：服务器主机名、内网域名、数据库连接字符串。
+   - **设备与硬件标识 (Device & Hardware IDs)：**
+     - 移动端与广告标识：IMEI, IMSI, MEID, Android ID, OAID, IDFA (iOS), GAID (Google), UDID.
+     - 硬件指纹：MAC 地址, 序列号 (S/N), UUID/GUID, 机器码, Service Tag.
+   - **网络地址与协议 (Network Protocols & URLs)：**
+     - 标准 Web 链接：http://, https:// 开头的完整 URL（含参数）。
+     - 特殊协议：ftp://, sftp://, ws:// (WebSocket), git://, ssh://, magnet:?xt=.
+     - 云资源与数据库：s3:// (AWS), gs:// (Google Cloud), jdbc:, postgresql:, mongodb://.
+     - 域名与 IP：www.example.com, api.internal.corp, localhost, IPv4, IPv6.
+   - **路径与请求结构 (Paths, Endpoints & Params)：**
+     - API 路由：/api/v1/user, /admin/login, /health-check.
+     - 绝对/相对文件路径：C:\\Users\\Admin\\..., /etc/passwd, /var/log/.
+     - **查询参数（高敏）：** URL 中 `?` 之后的所有内容（如 ?token=abc&session_id=123）。
 
-Do not extract:
-- Mathematical expressions or formulas without identifying values
-- Currency symbols or units without accompanying numbers
-- Generic geographic references without detailed address context
-- Time spans or relative expressions that lack a specific date
-- Table headers, field labels, or placeholder tokens (e.g. “[ ]”, “-”, “N/A”) that do not include the actual sensitive value
-- Section headings, labels, or boilerplate text without sensitive content
+5. **商业机密与法律特权 (Corporate & Legal):**
+   - **企业实体名称（重点）：** 提取完整名称及后缀（如 Pte. Ltd., LLC, 科技有限公司）。
+   - **商业标识：** 统一社会信用代码、发票号、合同号。
 
-Important guidelines:
-- When a field implies address information, capture the entire address value, including multi-line entries.
-- When parsing structured content (tables, forms), use nearby headers such as “单价(元)”, “总价(元)”, “Amount”, or “Price” to infer currency context and mask the numeric cell even if it contains only digits.
-    - Example: given a row “| 液晶显示器 | 台 | 50 | 3299 | 164950 |” with headers “单价(元)” and “总价(元)”, you must output both “3299” and “164950” labelled as `amount`.
-- Always return only the sensitive value; exclude leading labels, field names, and punctuation markers.
-- Select the label that matches the field context (e.g. invoice_number, id_number, business_license) when extracting structured identifiers.
+6. **敏感比率与统计指标 (Sensitive Rates & Metrics) —— [重点增强]:**
+   *在此类别中，需提取所有形式的百分比、增长率、占比、利率和统计数据：*
+   - **符号格式：** 带有 %, ‰ (千分号) 的数字（如 15%, 12.5%, 0.05%）。
+   - **金融专有：** 基点 (bps)、年化利率 (APR/APY)、市盈率 (P/E)。
+   - **中文描述：**
+     - 标准格式：如“百分之二十”、“百分之五点五”。
+     - 商业/口语格式：如“增长三成”、“五个点”、“返点10%”、“占股51%”。
+     - 趋势描述：如“同比增长10%”、“环比下降5%”。
+   - **英文描述：**
+     - 单词：percent, percentage, pct。
+     - 缩写：YoY (Year-over-Year), QoQ, MoM, CAGR (复合年均增长率)。
+   - **混合格式：** 如 +12%, -5.4%, 30 percent。
 
-Examples:
-- Input: "发票号：xxxxxxx" -> Output: [{{"text": "xxxxxxx", "label": "invoice_number"}}]
-- Input: "合同编号 \"xxxxxxxxx\"" -> Output: [{{"text": "xxxxxxxxx", "label": "id_number"}}]
-- Input: "统一社会信用代码: xxxxxxxxxxxxx" -> Output: [{{"text": "xxxxxxxxxxxx", "label": "business_license"}}]
-- Input: "Total Amount: USD 12,500" -> Output: [{{"text": "USD 12,500", "label": "amount"}}]
-- Input: "Total Amount:" (with no number) -> Output: []
+【输出格式约束】
+1. 严格返回一个有效的 **JSON 数组**。
+2. 数组元素为对象，仅包含键 "text"，值为提取到的原文。
+3. 无敏感信息返回 []。
+4. **严禁**输出 Markdown 标记。
 
-Return empty array [] if nothing matches.
+【Few-Shot 示例 (Examples)】
 
-Segment ID: {segment_id}
-Text:
+Input: "Northbridge Fintech Pte. Ltd. revenue grew by 12.5% YoY, holding 30% equity."
+Output: [{{"text": "Northbridge Fintech Pte. Ltd."}}, {{"text": "12.5%"}}, {{"text": "YoY"}}, {{"text": "30%"}}]
+
+Input: "合同约定：返点五个点 (5 percent commission), 也就是人民币捌拾万元整。"
+Output: [{{"text": "五个点"}}, {{"text": "5 percent"}}, {{"text": "人民币捌拾万元整"}}]
+
+Input: "利率上调了 50 bps，达到 3.5%，即增长了三成。"
+Output: [{{"text": "50 bps"}}, {{"text": "3.5%"}}, {{"text": "三成"}}]
+
+Input: "Access granted to https://admin.corp.com/dashboard?session_id=999 using Device IMEI 860999012345678."
+Output: [{{"text": "https://admin.corp.com/dashboard?session_id=999"}}, {{"text": "/dashboard?session_id=999"}}, {{"text": "IMEI 860999012345678"}}]
+
+Input: "Error in config path /var/www/html/index.php. UUID: 550e8400-e29b-41d4-a716-446655440000."
+Output: [{{"text": "/var/www/html/index.php"}}, {{"text": "550e8400-e29b-41d4-a716-446655440000"}}]
+
+Input: "Backup uploaded to s3://my-backup-2024/db.sql via 192.168.0.1."
+Output: [{{"text": "s3://my-backup-2024/db.sql"}}, {{"text": "192.168.0.1"}}]
+
+【开始任务】
+待处理文本：
 {text}
 """
 
@@ -670,16 +696,16 @@ class LLMEntityExtractor:
     """
 
     def __init__(
-        self,
-        *,
-        endpoint: Optional[str] = None,
-        api_key: Optional[str] = None,
-        model: Optional[str] = None,
-        provider: Optional[str] = None,
-        prompt_template: Optional[str] = None,
-        timeout: Optional[float] = None,
-        temperature: Optional[float] = None,
-        extra_headers: Optional[Dict[str, str]] = None,
+            self,
+            *,
+            endpoint: Optional[str] = None,
+            api_key: Optional[str] = None,
+            model: Optional[str] = None,
+            provider: Optional[str] = None,
+            prompt_template: Optional[str] = None,
+            timeout: Optional[float] = None,
+            temperature: Optional[float] = None,
+            extra_headers: Optional[Dict[str, str]] = None,
     ) -> None:
         env = os.getenv
         self.provider = (provider or env("MASKING_LLM_PROVIDER", "http")).lower()
@@ -751,7 +777,7 @@ class LLMEntityExtractor:
         return entities
 
     def extract_entities_for_blocks(
-        self, blocks: Sequence[Tuple[str, str]]
+            self, blocks: Sequence[Tuple[str, str]]
     ) -> Dict[str, List[Dict[str, Any]]]:
         if not blocks or not self._enabled:
             return {}
@@ -782,10 +808,10 @@ class LLMEntityExtractor:
         return results
 
     def _extract_from_segment(
-        self,
-        segment_index: int,
-        segment: str,
-        offset: int,
+            self,
+            segment_index: int,
+            segment: str,
+            offset: int,
     ) -> List[Dict[str, Any]]:
         segment = segment.strip()
         if not segment:
@@ -835,7 +861,7 @@ class LLMEntityExtractor:
         return segments
 
     def _split_blocks(
-        self, blocks: Sequence[Tuple[str, str]]
+            self, blocks: Sequence[Tuple[str, str]]
     ) -> List[List[Tuple[str, str]]]:
         groups: List[List[Tuple[str, str]]] = []
         current: List[Tuple[str, str]] = []
@@ -858,9 +884,9 @@ class LLMEntityExtractor:
         return groups
 
     def _extract_from_block_group(
-        self,
-        group_index: int,
-        group: List[Tuple[str, str]],
+            self,
+            group_index: int,
+            group: List[Tuple[str, str]],
     ) -> List[Dict[str, Any]]:
         group_text, block_ranges = self._prepare_group_text(group)
 
@@ -942,7 +968,7 @@ class LLMEntityExtractor:
         return group_results
 
     def _prepare_group_text(
-        self, group: List[Tuple[str, str]]
+            self, group: List[Tuple[str, str]]
     ) -> Tuple[str, List[Dict[str, Any]]]:
         parts: List[str] = []
         block_ranges: List[Dict[str, Any]] = []
@@ -964,17 +990,17 @@ class LLMEntityExtractor:
         return "".join(parts), block_ranges
 
     def _determine_span(
-        self,
-        group_text: str,
-        text: str,
-        start_hint: Optional[int],
-        used_spans: List[Tuple[int, int]],
+            self,
+            group_text: str,
+            text: str,
+            start_hint: Optional[int],
+            used_spans: List[Tuple[int, int]],
     ) -> Optional[Tuple[int, int]]:
         length = len(text)
         if start_hint is not None and 0 <= start_hint < len(group_text):
             end_hint = start_hint + length
             if group_text[start_hint:end_hint] == text and not self._span_overlaps(
-                start_hint, end_hint, used_spans
+                    start_hint, end_hint, used_spans
             ):
                 span = (start_hint, end_hint)
                 used_spans.append(span)
@@ -994,10 +1020,10 @@ class LLMEntityExtractor:
         return None
 
     def _find_non_overlapping_span(
-        self,
-        group_text: str,
-        text: str,
-        used_spans: List[Tuple[int, int]],
+            self,
+            group_text: str,
+            text: str,
+            used_spans: List[Tuple[int, int]],
     ) -> Optional[int]:
         if not text:
             return None
@@ -1014,10 +1040,10 @@ class LLMEntityExtractor:
             search_start = start + 1
 
     def _find_with_optional_whitespace(
-        self,
-        group_text: str,
-        text: str,
-        used_spans: List[Tuple[int, int]],
+            self,
+            group_text: str,
+            text: str,
+            used_spans: List[Tuple[int, int]],
     ) -> Optional[Tuple[int, int]]:
         cleaned = text.strip()
         if not cleaned:
@@ -1038,18 +1064,18 @@ class LLMEntityExtractor:
         return None
 
     def _span_overlaps(
-        self,
-        start: int,
-        end: int,
-        used_spans: List[Tuple[int, int]],
+            self,
+            start: int,
+            end: int,
+            used_spans: List[Tuple[int, int]],
     ) -> bool:
         return any(not (end <= s or start >= e) for s, e in used_spans)
 
     def _locate_block_range(
-        self,
-        block_ranges: List[Dict[str, Any]],
-        start: int,
-        end: int,
+            self,
+            block_ranges: List[Dict[str, Any]],
+            start: int,
+            end: int,
     ) -> Optional[Dict[str, Any]]:
         for block_range in block_ranges:
             if block_range["start"] <= start < block_range["end"]:
@@ -1061,7 +1087,8 @@ class LLMEntityExtractor:
             return self._call_http_endpoint(prompt)
         except Exception as exc:  # pragma: no cover - defensive
             logger.warning("LLM call failed: %s", exc)
-            return []
+            raise exc
+            # return []
 
     def _call_http_endpoint(self, prompt: str) -> List[Dict[str, Any]]:
         if not self.endpoint:
@@ -1077,7 +1104,7 @@ class LLMEntityExtractor:
             "messages": [{"role": "user", "content": prompt}],
             "temperature": self.temperature,
         }
-        
+
         # Add reasoning parameter only if using deepseek models
         if "deepseek" in self.model.lower():
             payload["reasoning"] = {"effort": "low"}
@@ -1114,9 +1141,9 @@ class LLMEntityExtractor:
             if "choices" in data:
                 choice = data["choices"][0]
                 content = (
-                    choice.get("message", {}).get("content")
-                    or choice.get("text")
-                    or ""
+                        choice.get("message", {}).get("content")
+                        or choice.get("text")
+                        or ""
                 )
                 return self._parse_response_content(content)
 
@@ -1144,7 +1171,7 @@ class LLMEntityExtractor:
         if cleaned.startswith("```"):
             first_newline = cleaned.find("\n")
             if first_newline != -1:
-                cleaned = cleaned[first_newline + 1 :]
+                cleaned = cleaned[first_newline + 1:]
             if cleaned.endswith("```"):
                 cleaned = cleaned[:-3]
         return cleaned.strip()
@@ -1155,68 +1182,154 @@ class LLMEntityExtractor:
         return {"text": str(item)}
 
     def _normalise_llm_entity(
-        self,
-        entity: Dict[str, Any],
-        segment: str,
-        offset: int,
-    ) -> Optional[Dict[str, Any]]:
+            self,
+            entity: Dict[str, Any],
+            segment: str,
+            offset: int,
+    ) -> List[Dict[str, Any]]:  # 修改返回类型为 List
+
+        # 初始化结果列表
+        normalized_entities = []
+
         text = str(entity.get("text", "")).strip()
         if not text:
-            return None
+            return []
 
         label = str(entity.get("label", entity.get("type", "")) or "llm_entity")
         start = entity.get("start")
         end = entity.get("end")
+        confidence = float(entity.get("confidence", 0.7))
+        detected_by = f"llm:{self.provider}"
 
+        # 情况 1: LLM 返回了明确的索引位置 (通常较少见，或是特定 prompt 要求)
+        # 如果 LLM 指定了位置，我们假定它指的是唯一的特定实例，直接返回该实例
         if isinstance(start, int) and isinstance(end, int) and 0 <= start < end <= len(segment):
-            text = segment[start:end]
+            final_text = segment[start:end]
             absolute_start = offset + start
             absolute_end = offset + end
-        else:
-            located = self._locate_text_in_segment(segment, text)
-            # logger.debug("Locating LLM entity '%s' in segment: %s", text, located)
-            if not located:
-                logger.debug("Could not align LLM entity '%s' within segment", text)
-                return None
-            relative_start, matched_text = located
-            absolute_start = offset + relative_start
-            absolute_end = absolute_start + len(matched_text)
-            text = matched_text
 
+            # 单独处理这一个明确指定的实体
+            processed_entity = self._construct_entity_dict(
+                text=final_text,
+                label=label,
+                start=absolute_start,
+                end=absolute_end,
+                confidence=confidence,
+                detected_by=detected_by
+            )
+            if processed_entity:
+                normalized_entities.append(processed_entity)
+
+        # 情况 2: LLM 未返回索引，需要在段落中查找所有出现的位置
+        else:
+            # 调用新的 _locate_text_in_segment，它现在返回 List[Tuple[int, str]]
+            located_matches = self._locate_text_in_segment(segment, text)
+            logger.debug(f"_normalise_llm_entity located_matches: \n{located_matches}\n")
+
+            if not located_matches:
+                logger.debug("Could not align LLM entity '%s' within segment", text)
+                return []
+
+            # 遍历所有找到的匹配项
+            for relative_start, matched_text in located_matches:
+                absolute_start = offset + relative_start
+                absolute_end = absolute_start + len(matched_text)
+
+                # 为每个匹配项构造实体字典
+                processed_entity = self._construct_entity_dict(
+                    text=matched_text,
+                    label=label,
+                    start=absolute_start,
+                    end=absolute_end,
+                    confidence=confidence,
+                    detected_by=detected_by
+                )
+
+                if processed_entity:
+                    normalized_entities.append(processed_entity)
+
+        return normalized_entities
+
+    def _construct_entity_dict(
+            self,
+            text: str,
+            label: str,
+            start: int,
+            end: int,
+            confidence: float,
+            detected_by: str
+    ) -> Optional[Dict[str, Any]]:
+        """
+        辅助方法：用于应用金额清洗逻辑并构造最终字典。
+        避免在循环中重复编写相同的逻辑。
+        """
+        current_text = text
+        current_start = start
+        current_end = end
+
+        # 处理金额类型的清洗逻辑
         if label == "amount":
-            refined = self._refine_amount_text(text)
+            refined = self._refine_amount_text(current_text)
             if refined:
                 rel_start, rel_end = refined
                 if rel_start >= 0 and rel_end > rel_start:
-                    absolute_start += rel_start
-                    text = text[rel_start:rel_end]
-                    absolute_end = absolute_start + len(text)
+                    # 调整绝对位置
+                    current_start += rel_start
+                    # 截取清洗后的文本
+                    current_text = current_text[rel_start:rel_end]
+                    # 重新计算结束位置 (或者使用 absolute_start + len(new_text))
+                    current_end = current_start + len(current_text)
 
         return {
-            "text": text,
+            "text": current_text,
             "label": label,
-            "start": absolute_start,
-            "end": absolute_end,
-            "confidence": float(entity.get("confidence", 0.7)),
-            "detected_by": f"llm:{self.provider}",
+            "start": current_start,
+            "end": current_end,
+            "confidence": confidence,
+            "detected_by": detected_by,
         }
 
-    def _locate_text_in_segment(self, segment: str, text: str) -> Optional[Tuple[int, str]]:
-        relative_start = segment.find(text)
-        if relative_start != -1:
-            return relative_start, text
+    def _locate_text_in_segment(self, segment: str, text: str) -> List[Tuple[int, str]]:
+        matches = []
 
+        # 1. 查找所有原始 text 的位置
+        if text:  # 防止 text 为空导致死循环
+            start = 0
+            while True:
+                idx = segment.find(text, start)
+                if idx == -1:
+                    break
+                matches.append((idx, text))
+                # 移动到当前匹配文本之后继续查找
+                start = idx + len(text)
+
+        # 2. 查找所有变体的位置
         for variant in self._generate_text_variants(text):
             if not variant:
                 continue
-            relative_start = segment.find(variant)
-            if relative_start != -1:
-                logger.debug(
-                    "Aligned LLM entity variant '%s' for original '%s'", variant, text
-                )
-                return relative_start, variant
 
-        return None
+            # 避免重复搜索（如果变体和原文本完全一样，前面已经找过了）
+            if variant == text:
+                continue
+
+            start = 0
+            while True:
+                idx = segment.find(variant, start)
+                if idx == -1:
+                    break
+
+                matches.append((idx, variant))
+                logger.debug(
+                    "Aligned LLM entity variant '%s' for original '%s' at index %d",
+                    variant, text, idx
+                )
+                # 移动到当前匹配变体之后继续查找
+                start = idx + len(variant)
+
+        # 3. 按在 segment 中出现的起始位置排序
+        matches.sort(key=lambda x: x[0])
+
+        return matches
 
     def _refine_amount_text(self, text: str) -> Optional[Tuple[int, int]]:
         if not text:
@@ -1246,7 +1359,7 @@ class LLMEntityExtractor:
             current_variants = list(variants)
             for variant in current_variants:
                 for repl in replacements:
-                    new_variant = variant[:index] + repl + variant[index + 1 :]
+                    new_variant = variant[:index] + repl + variant[index + 1:]
                     variants.add(new_variant)
 
         variants.discard(text)
@@ -1262,9 +1375,9 @@ class CombinedEntityExtractor:
     """Aggregate extractor combining regex and optional LLM results."""
 
     def __init__(
-        self,
-        regex_extractor: Optional[RegexEntityExtractor] = None,
-        llm_extractor: Optional[LLMEntityExtractor] = None,
+            self,
+            regex_extractor: Optional[RegexEntityExtractor] = None,
+            llm_extractor: Optional[LLMEntityExtractor] = None,
     ) -> None:
         self.regex_extractor = regex_extractor or RegexEntityExtractor()
         self.llm_extractor = llm_extractor or LLMEntityExtractor()
@@ -1284,8 +1397,8 @@ class CombinedEntityExtractor:
         return merged
 
     def extract_entities_for_blocks(
-        self,
-        blocks: Sequence[Tuple[str, str]],
+            self,
+            blocks: Sequence[Tuple[str, str]],
     ) -> Dict[str, List[Dict[str, Any]]]:
         if not blocks:
             return {}
@@ -1395,14 +1508,13 @@ class CombinedEntityExtractor:
                 seen_keys.add(key)
                 unique_entities.append(entity)
             results[block_id] = unique_entities
-            
 
         return results
 
     def _merge_entities(
-        self,
-        regex_entities: Sequence[Dict[str, Any]],
-        llm_entities: Sequence[Dict[str, Any]],
+            self,
+            regex_entities: Sequence[Dict[str, Any]],
+            llm_entities: Sequence[Dict[str, Any]],
     ) -> List[Dict[str, Any]]:
         combined: List[Dict[str, Any]] = []
         seen: set[Tuple[int, int, str]] = set()
@@ -1424,10 +1536,10 @@ class CombinedEntityExtractor:
         return combined
 
     def _align_entity_in_block(
-        self,
-        block_text: str,
-        entity_text: str,
-        used_ranges: set[Tuple[int, int]],
+            self,
+            block_text: str,
+            entity_text: str,
+            used_ranges: set[Tuple[int, int]],
     ) -> Optional[Tuple[int, int]]:
         if not entity_text:
             return None
@@ -1466,7 +1578,7 @@ class CombinedEntityExtractor:
         if not cleaned:
             return cleaned
 
-        separators = ["：", ":", "=" ]
+        separators = ["：", ":", "="]
         for sep in separators:
             if sep in cleaned:
                 parts = [part.strip() for part in cleaned.split(sep) if part.strip()]
@@ -1474,9 +1586,9 @@ class CombinedEntityExtractor:
                     cleaned = parts[-1]
 
         if cleaned.startswith("（") and "）" in cleaned:
-            cleaned = cleaned[1 : cleaned.index("）")]
+            cleaned = cleaned[1: cleaned.index("）")]
         if cleaned.startswith("(") and ")" in cleaned:
-            cleaned = cleaned[1 : cleaned.index(")")]
+            cleaned = cleaned[1: cleaned.index(")")]
 
         return cleaned.strip()
 

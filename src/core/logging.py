@@ -97,12 +97,12 @@ class FileCleanupLogger:
         self.logger = logging.getLogger('masking_service.file_cleanup')
 
     def log_cleanup_task(
-        self,
-        files_scanned: int,
-        files_expired: int,
-        files_deleted: int,
-        cleanup_duration: float,
-        errors: int = 0,
+            self,
+            files_scanned: int,
+            files_expired: int,
+            files_deleted: int,
+            cleanup_duration: float,
+            errors: int = 0,
     ):
         payload = {
             "timestamp": datetime.now().isoformat(),
@@ -195,7 +195,7 @@ def setup_logging(log_level: str = "INFO", log_format: str = "json", log_file: O
     root_logger.handlers.clear()
     root_logger.setLevel(level)
 
-    plain_format = "%(asctime)s %(name)s %(levelname)s %(message)s"
+    plain_format = "%(asctime)s - %(levelname)s %(filename)s:%(lineno)d - %(message)s"
     date_format = "%Y-%m-%d %H:%M:%S"
     formatter: logging.Formatter
 
@@ -218,10 +218,10 @@ def setup_logging(log_level: str = "INFO", log_format: str = "json", log_file: O
         root_logger.addHandler(file_handler)
 
     for logger_name in (
-        "masking_service",
-        "masking_service.requests",
-        "masking_service.file_cleanup",
-        "masking_service.security",
+            "masking_service",
+            "masking_service.requests",
+            "masking_service.file_cleanup",
+            "masking_service.security",
     ):
         logging.getLogger(logger_name).setLevel(level)
 
@@ -254,4 +254,3 @@ def create_security_logger() -> SecurityLogger:
 
 cleanup_logger = FileCleanupLogger()
 security_logger = SecurityLogger()
-
