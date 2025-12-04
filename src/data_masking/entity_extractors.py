@@ -587,102 +587,47 @@ class RegexEntityExtractor:
 # LLM extraction
 # ---------------------------------------------------------------------------
 DEFAULT_PROMPT_TEMPLATE = """
-【角色设定】
-你现在是代号为“Aegis（神盾）”的首席数据合规官与安全审计专家。你精通 GDPR、CCPA、PIPL 以及 ISO 27001 信息安全标准，并具备敏锐的金融与商业数据洞察力。
+你是文档安全分析助手。请在以下文本中仅提取确实属于敏感信息的片段，并给出类型与置信度。务必遵循以下规则：
 
-【任务目标】
-我将提供一段包含敏感信息的原始文本。你的任务是基于“零信任”原则，彻底扫描该文本，**提取**出所有已知的和潜在的敏感信息，并以结构化的 JSON 格式返回。
+【必须提取】
+1. 个人身份与联系方式
+   - 中文/英文/拼音姓名、别名
+   - 证件号（身份证、护照、驾照、社保号等）
+   - 电话/手机号、传真、电子邮箱
+2. 地址与定位
+   - 详细住址、办公地址、邮编、GPS 或经纬度
+3. 财务账户与金额
+   - 银行卡号、账户号、交易流水号、虚拟货币钱包地址
+   - 具体金额（数字或人民币大写金额）
+4. 密码与访问凭证
+   - 密码、口令、验证码、API Key、Access Token
+5. 序列号与字母数字编码
+   - 设备序列号、合同编号、资产编号、字母数字组合代码
+6. 系统与设备标识
+   - 服务器/主机名、域名、MAC 地址、IMEI/IMSI、UUID/机器码等可识别设备或系统的信息
+7. 交易/合同相关日期
+   - 仅提具体的事件日期（签署日、支付日、到期日等），不要提字段标签本身
+8. 项目或实体的敏感名称
+   - 未公开或保密项目/组织/代号的名称
+   - 涉及特定企业/法人且具有敏感性的公司名称（如盖章实体、合同相对方等）
+9. 公章/印章信息
+   - 章面文字、盖章实体名称
+10. 其他常见 PII（如 SNS 账号、密码提示问题等）
 
-【执行原则】
-1. **宁滥勿缺（Zero Trust）：** 如果某个信息看起来像敏感信息（即使不确定），也要进行提取。
-2. **上下文感知（Context Awareness）：**
-   - **全量公司实体识别：** 必须识别并提取所有中英文公司全称，包含其法律后缀。
-   - **全球金额识别：** 提取所有涉及价值的金额，不限国家、货币或写法。
-   - **比率与数值敏感度：** 对于任何表示程度、占比、增长或利率的数值，必须保持高度敏感（如利润率、持股比例、同比增长）。
-   - **技术特征全覆盖：** 对 URL、路径、设备 ID 保持最高敏感度。
-3. **精准提取：** 提取原始内容，不进行掩码处理，保留原始格式（包括空格、符号）。
+【严禁提取】
+- 普通的金融术语、法律术语、行业常用词（如“借款人”“到期日”“hash rate loan”）
+- 仅为字段标签/表头而无实际内容的词语
+- 统计指标、百分比、性能数据、Hashrate 等公开指标
+- 不含具体值的空字段（如“地址：—”）
 
-【敏感信息识别范围】
-请严格扫描以下六大类信息：
+【输出要求】
+- 返回 JSON 数组。每个对象包含：
+  - "text": 原文片段
+  - "category": 上述对应的敏感类型
+  - "confidence": 0~1 之间的小数，0.0 表示极不确定，1.0 表示完全确定
+- 仅输出置信度 ≥ 0.7 的命中
+- 未发现敏感信息则返回 []
 
-1. **个人身份核心要素 (Core PII):**
-   - 姓名（中文名、英文名、昵称、化名）。
-   - 证件号（身份证、护照、驾照、社保号、军官证）。
-   - 生物特征（指纹数据、面部识别特征码、虹膜数据、声纹）。
-   - **日期（高敏）：** 提取所有具体的日历日期（格式包括但不限于：2028年10月31日、2023-12-12、1 Nov 2025）。
-
-2. **联系与位置信息 (Contact & Geo):**
-   - 通讯（手机号、座机号、传真、分机号）。
-   - 网络身份（个人邮箱、微信ID、Telegram/Twitter Handle）。
-   - 物理地址（家庭住址、公司详细地址、邮政编码）。
-   - 电子定位（GPS 经纬度坐标、WGS84 坐标）。
-
-3. **金融与 Web3 资产信息 (Financial & Crypto):**
-   - **全球法币与金额：** $, €, £, ¥, USD, CNY 等所有货币符号、数字及中英文大写描述。
-   - **传统金融账户：** 银行卡号、CVV、SWIFT/IBAN。
-   - **Web3/区块链：** 钱包地址（0x开头等）、私钥/助记词、TxID。
-
-4. **技术与基础设施机密 (Tech & Infra):**
-   - 网络标识：IPv4/IPv6、MAC 地址。
-   - 认证凭证：密码、API Keys、Access Tokens。
-   - 系统信息：服务器主机名、内网域名、数据库连接字符串。
-   - **设备与硬件标识 (Device & Hardware IDs)：**
-     - 移动端与广告标识：IMEI, IMSI, MEID, Android ID, OAID, IDFA (iOS), GAID (Google), UDID.
-     - 硬件指纹：MAC 地址, 序列号 (S/N), UUID/GUID, 机器码, Service Tag.
-   - **网络地址与协议 (Network Protocols & URLs)：**
-     - 标准 Web 链接：http://, https:// 开头的完整 URL（含参数）。
-     - 特殊协议：ftp://, sftp://, ws:// (WebSocket), git://, ssh://, magnet:?xt=.
-     - 云资源与数据库：s3:// (AWS), gs:// (Google Cloud), jdbc:, postgresql:, mongodb://.
-     - 域名与 IP：www.example.com, api.internal.corp, localhost, IPv4, IPv6.
-   - **路径与请求结构 (Paths, Endpoints & Params)：**
-     - API 路由：/api/v1/user, /admin/login, /health-check.
-     - 绝对/相对文件路径：C:\\Users\\Admin\\..., /etc/passwd, /var/log/.
-     - **查询参数（高敏）：** URL 中 `?` 之后的所有内容（如 ?token=abc&session_id=123）。
-
-5. **商业机密与法律特权 (Corporate & Legal):**
-   - **企业实体名称（重点）：** 提取完整名称及后缀（如 Pte. Ltd., LLC, 科技有限公司）。
-   - **商业标识：** 统一社会信用代码、发票号、合同号。
-
-6. **敏感比率与统计指标 (Sensitive Rates & Metrics) —— [重点增强]:**
-   *在此类别中，需提取所有形式的百分比、增长率、占比、利率和统计数据：*
-   - **符号格式：** 带有 %, ‰ (千分号) 的数字（如 15%, 12.5%, 0.05%）。
-   - **金融专有：** 基点 (bps)、年化利率 (APR/APY)、市盈率 (P/E)。
-   - **中文描述：**
-     - 标准格式：如“百分之二十”、“百分之五点五”。
-     - 商业/口语格式：如“增长三成”、“五个点”、“返点10%”、“占股51%”。
-     - 趋势描述：如“同比增长10%”、“环比下降5%”。
-   - **英文描述：**
-     - 单词：percent, percentage, pct。
-     - 缩写：YoY (Year-over-Year), QoQ, MoM, CAGR (复合年均增长率)。
-   - **混合格式：** 如 +12%, -5.4%, 30 percent。
-
-【输出格式约束】
-1. 严格返回一个有效的 **JSON 数组**。
-2. 数组元素为对象，仅包含键 "text"，值为提取到的原文。
-3. 无敏感信息返回 []。
-4. **严禁**输出 Markdown 标记。
-
-【Few-Shot 示例 (Examples)】
-
-Input: "Northbridge Fintech Pte. Ltd. revenue grew by 12.5% YoY, holding 30% equity."
-Output: [{{"text": "Northbridge Fintech Pte. Ltd."}}, {{"text": "12.5%"}}, {{"text": "YoY"}}, {{"text": "30%"}}]
-
-Input: "合同约定：返点五个点 (5 percent commission), 也就是人民币捌拾万元整。"
-Output: [{{"text": "五个点"}}, {{"text": "5 percent"}}, {{"text": "人民币捌拾万元整"}}]
-
-Input: "利率上调了 50 bps，达到 3.5%，即增长了三成。"
-Output: [{{"text": "50 bps"}}, {{"text": "3.5%"}}, {{"text": "三成"}}]
-
-Input: "Access granted to https://admin.corp.com/dashboard?session_id=999 using Device IMEI 860999012345678."
-Output: [{{"text": "https://admin.corp.com/dashboard?session_id=999"}}, {{"text": "/dashboard?session_id=999"}}, {{"text": "IMEI 860999012345678"}}]
-
-Input: "Error in config path /var/www/html/index.php. UUID: 550e8400-e29b-41d4-a716-446655440000."
-Output: [{{"text": "/var/www/html/index.php"}}, {{"text": "550e8400-e29b-41d4-a716-446655440000"}}]
-
-Input: "Backup uploaded to s3://my-backup-2024/db.sql via 192.168.0.1."
-Output: [{{"text": "s3://my-backup-2024/db.sql"}}, {{"text": "192.168.0.1"}}]
-
-【开始任务】
 待处理文本：
 {text}
 """
