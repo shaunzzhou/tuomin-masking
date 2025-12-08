@@ -279,6 +279,19 @@ def _default_regex_patterns() -> List[RegexPattern]:
             flags=re.IGNORECASE,
         ),
         RegexPattern(
+        label="amount",
+        expression=(
+            r"(?<![A-Za-z])"
+            r"(?:[A-Z]{3})\s*"
+            r"(\d{1,3}(?:[,，]\d{3})*(?:[\.．]\d+)?|\d+(?:[\.．]\d+)?)"
+            r"(?![A-Za-z])"
+        ),
+        group=1,
+        description="Currency code (e.g. SGD/USD) followed by a numeric amount",
+        flags=re.IGNORECASE,
+    ),
+
+        RegexPattern(
             label="amount",
             expression=(
                 r"(?:人民币|人民幣|金额(?:（大写）)?|金額(?:（大寫）)?|金额\(大写\)|大写金额)"
@@ -588,7 +601,6 @@ class RegexEntityExtractor:
 # ---------------------------------------------------------------------------
 DEFAULT_PROMPT_TEMPLATE = """
 你是文档安全分析助手。请在以下文本中仅提取确实属于敏感信息的片段，并给出类型与置信度。务必遵循以下规则：
-
 【必须提取】
 1. 个人身份与联系方式
    - 中文/英文/拼音姓名、别名
@@ -627,7 +639,6 @@ DEFAULT_PROMPT_TEMPLATE = """
   - "confidence": 0~1 之间的小数，0.0 表示极不确定，1.0 表示完全确定
 - 仅输出置信度 ≥ 0.7 的命中
 - 未发现敏感信息则返回 []
-
 待处理文本：
 {text}
 """

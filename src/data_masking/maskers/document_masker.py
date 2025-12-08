@@ -172,57 +172,56 @@ class DocumentMasker:
                 }
             },
         )
-        # logger.debug(f"entity.detection.original_content: \n{content}\n")
+        logger.debug(f"entity.detection.original_content: \n{content}\n")
 
         all_entities = []
 
         # 阶段1: Regex检测
-        # regex_entities = self.data_masker.entity_extractor.regex_extractor.extract_entities(content)
-        # for entity in regex_entities:
-        #     entity['detected_by'] = 'regex'
-        #     entity['block_id'] = block_id
-        #     all_entities.append(entity)
-        #
-        # # 2. 记录Regex检测结果
-        # logger.debug(
-        #     "entity.detection.regex_complete",
-        #     extra={
-        #         "payload": {
-        #             "block_id": block_id,
-        #             "step": "2_regex_detection",
-        #             "regex_entities_count": len(regex_entities),
-        #             "regex_entities": [
-        #                 {
-        #                     "text": entity.get('text'),
-        #                     "label": entity.get('label'),
-        #                     "start": entity.get('start'),
-        #                     "end": entity.get('end'),
-        #                     "confidence": entity.get('confidence'),
-        #                 }
-        #                 for entity in regex_entities
-        #             ]
-        #         }
-        #     },
-        # )
-        #
-        # # 阶段2: 准备LLM输入（用***替换regex实体）
-        # masked_for_llm = self._mask_regex_entities_for_llm(content, regex_entities)
-        # llm_input_content = self._prepare_llm_input(masked_for_llm, block_type)
-        llm_input_content = self._prepare_llm_input(content, block_type)
+        regex_entities = self.data_masker.entity_extractor.regex_extractor.extract_entities(content)
+        for entity in regex_entities:
+            entity['detected_by'] = 'regex'
+            entity['block_id'] = block_id
+            all_entities.append(entity)
+        
+        # 2. 记录Regex检测结果
+        logger.debug(
+            "entity.detection.regex_complete",
+            extra={
+                "payload": {
+                    "block_id": block_id,
+                    "step": "2_regex_detection",
+                    "regex_entities_count": len(regex_entities),
+                    "regex_entities": [
+                        {
+                            "text": entity.get('text'),
+                            "label": entity.get('label'),
+                            "start": entity.get('start'),
+                            "end": entity.get('end'),
+                            "confidence": entity.get('confidence'),
+                        }
+                        for entity in regex_entities
+                    ]
+                }
+            },
+        )
+        
+        # 阶段2: 准备LLM输入（用***替换regex实体）
+        masked_for_llm = self._mask_regex_entities_for_llm(content, regex_entities)
+        llm_input_content = self._prepare_llm_input(masked_for_llm, block_type)
 
         # 3. 记录LLM输入内容
-        # logger.debug(
-        #     "entity.detection.llm_input",
-        #     extra={
-        #         "payload": {
-        #             "block_id": block_id,
-        #             "step": "3_llm_input_content",
-        #             "llm_input_content": llm_input_content,
-        #             "masked_entities_count": len(regex_entities),
-        #         }
-        #     },
-        # )
-        # logger.debug(f"entity.detection.llm_input_content: \n{llm_input_content}\n")
+        logger.debug(
+            "entity.detection.llm_input",
+            extra={
+                "payload": {
+                    "block_id": block_id,
+                    "step": "3_llm_input_content",
+                    "llm_input_content": llm_input_content,
+                    "masked_entities_count": len(regex_entities),
+                }
+            },
+        )
+        logger.debug(f"entity.detection.llm_input_content: \n{llm_input_content}\n")
 
         original_llm_entities = []
         # LLM检测 - 直接处理，不分段
