@@ -259,17 +259,17 @@ class PptxStructureExtractor:
                     run_segments=block_segments,
                 )
             )
-            logger.debug(
-                "pptx.block.aggregated",
-                extra={
-                    "payload": {
-                        "container": container,
-                        "metadata": metadata,
-                        "run_count": len(block_segments),
-                        "text_length": len(block_text),
-                    }
-                },
-            )
+            # logger.debug(
+            #     "pptx.block.aggregated",
+            #     extra={
+            #         "payload": {
+            #             "container": container,
+            #             "metadata": metadata,
+            #             "run_count": len(block_segments),
+            #             "text_length": len(block_text),
+            #         }
+            #     },
+            # )
 
         return offset
 
