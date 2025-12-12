@@ -223,25 +223,6 @@ class MaskingService:
         content_with_entities = entity_detection_result.get("content_with_entities", [])
         total_entities = entity_detection_result.get("total_entities", 0)
         
-        for item in content_with_entities:
-            block_id = item.get("block_id")
-            entities = item.get("detected_entities", [])
-            for entity in entities:
-                logger.info(
-                "entity.detected",
-                extra={"payload": {
-                        "block_id": block_id,
-                        "entity_type": entity.get("label"),
-                        "text": entity.get("text"),
-                        "start": entity.get("start"),
-                        "end": entity.get("end"),
-                        "confidence": entity.get("confidence"),
-                        "detected_by": entity.get("detected_by"),
-                    }},
-                )
-        
-        logger.info(f"实体检测完成，总共检测到 {total_entities} 个实体")
-
         # DOCX和PPTX需要准备遮挡后的文本内容
         processing_method = parsed_document.document_info.get("processing_method")
         if processing_method == "docx":

@@ -226,6 +226,7 @@ def setup_logging(log_level: str = "INFO", log_format: str = "json", log_file: O
         logging.getLogger(logger_name).setLevel(level)
 
     logging.getLogger('httpx').setLevel(logging.WARNING)
+    logging.getLogger('httpcore').setLevel(logging.WARNING)
     logging.getLogger('uvicorn').setLevel(logging.INFO)
 
     logging.getLogger("masking_service.startup").info(

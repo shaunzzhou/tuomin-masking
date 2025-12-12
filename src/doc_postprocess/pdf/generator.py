@@ -415,7 +415,7 @@ class PDFGenerator(BaseDocumentGenerator):
             for region in regions:
                 xref = region.get("image_xref")
                 if not xref:
-                    logger.debug("图像遮挡缺少 xref，已跳过: %s", region)
+                    # logger.debug("图像遮挡缺少 xref，已跳过: %s", region)
                     continue
                 bboxes = region.get("pixel_bboxes") or []
                 if not bboxes:

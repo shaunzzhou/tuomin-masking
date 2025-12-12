@@ -134,6 +134,17 @@ def _default_regex_patterns() -> List[RegexPattern]:
             description="Chinese landline numbers (allowing whitespace or hyphen separators)",
         ),
         RegexPattern(
+            label="phone_number",
+            expression=r"(?:电话|联系电话|Tel|TEL|Phone|Mobile|Mob\.?)[：:]?\s*(\+?(?:\d[\s-]?){7,16}\d)",
+            group=1,
+            description="Keyword-prefixed phone numbers allowing international separators",
+        ),
+        RegexPattern(
+            label="phone_number",
+            expression=r"(?<!\d)(?:\+|00)(?:\d[\s-]?){7,16}\d(?!\d)",
+            description="International phone numbers with +/00 country prefix",
+        ),
+        RegexPattern(
             label="email",
             expression=r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[A-Za-z]{2,}",
             description="Email addresses",
@@ -207,6 +218,26 @@ def _default_regex_patterns() -> List[RegexPattern]:
             description="Chinese passport format",
         ),
         RegexPattern(
+            label="national_id",
+            expression=r"\b[STFGstfg]\d{7}[A-Za-z]\b",
+            description="Singapore NRIC/FIN format",
+        ),
+        RegexPattern(
+            label="national_id",
+            expression=r"\b[A-Z]{1,2}\d{6}\([0-9A]\)\b",
+            description="Hong Kong identity card format",
+        ),
+        RegexPattern(
+            label="national_id",
+            expression=r"\b[A-Z][1289]\d{8}\b",
+            description="Taiwan national identification format",
+        ),
+        RegexPattern(
+            label="national_id",
+            expression=r"\b\d{3}-\d{2}-\d{4}\b",
+            description="US Social Security Number format",
+        ),
+        RegexPattern(
             label="bank_card",
             expression=r"(?<!\d)(?:\d[\s-]?){15,18}\d(?!\d)",
             description="Generic bank card numbers allowing separators",
@@ -238,10 +269,57 @@ def _default_regex_patterns() -> List[RegexPattern]:
             description="Contract numbers with keyword allowing separators",
         ),
         RegexPattern(
+            label="account_number",
+            expression=r"(?:SWIFT|BIC)[：:]?\s*([A-Z]{4}[A-Z]{2}[A-Z0-9]{2}(?:[A-Z0-9]{3})?)",
+            group=1,
+            description="SWIFT/BIC codes with keyword prefix",
+        ),
+        RegexPattern(
+            label="account_number",
+            expression=r"\b[A-Z]{2}\d{2}[A-Z0-9]{11,30}\b",
+            description="Generic IBAN format (country + checksum + BBAN)",
+        ),
+        RegexPattern(
+            label="account_number",
+            expression=r"(?:Routing Number|ABA Routing|Routing No\.?)[：:]?\s*(\d{9})",
+            group=1,
+            description="US ABA routing numbers with keyword prefix",
+        ),
+        RegexPattern(
             label="business_license",
             expression=r"(?:统一社会信用代码|Social Credit Code)[：:]?\s*([A-Za-z0-9\s]{8,18})",
             group=1,
             description="Chinese business licence number allowing whitespace",
+        ),
+        RegexPattern(
+            label="account_id",
+            expression=(
+                r"\b"
+                r"(?=[A-Za-z0-9_-]{6,40}\b)"
+                r"(?=[A-Za-z0-9_-]*\d)"
+                r"(?:[A-Za-z0-9]+[_-]){1,4}"
+                r"[A-Za-z0-9]+"
+                r"\b"
+            ),
+            description="Multi-part system usernames or IDs such as GRAP_ADMIN_01",
+            flags=re.IGNORECASE,
+        ),
+        # Device / system identifiers ----------------------------------------
+        RegexPattern(
+            label="id_number",
+            expression=r"\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b",
+            description="MAC address with colon or hyphen separators",
+        ),
+        RegexPattern(
+            label="id_number",
+            expression=r"\b[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}\b",
+            description="UUID/GUID format",
+        ),
+        RegexPattern(
+            label="id_number",
+            expression=r"(?:IMEI)[：:\s-]*([0-9]{14,17})",
+            group=1,
+            description="IMEI number following IMEI keyword",
         ),
         # Money / date -------------------------------------------------------
         RegexPattern(
@@ -281,6 +359,20 @@ def _default_regex_patterns() -> List[RegexPattern]:
         RegexPattern(
             label="amount",
             expression=(
+                r"(?<![A-Za-z])"
+                r"(?:USD|SGD|RMB|CNY|JPY|EUR|GBP|AUD|CAD|HKD|TWD|KRW|MYR|THB|IDR|INR|VND|PHP|CHF|NZD|AED|SAR|ZAR)"
+                r"\s*"
+                r"(\d{1,3}(?:[,，]\d{3})*(?:[\.．]\d+)?|\d+(?:[\.．]\d+)?)"
+                r"(?![A-Za-z])"
+            ),
+            group=1,
+            description="Currency code (e.g. SGD/USD) followed by a numeric amount",
+            flags=re.IGNORECASE,
+        ),
+
+        RegexPattern(
+            label="amount",
+            expression=(
                 r"(?:人民币|人民幣|金额(?:（大写）)?|金額(?:（大寫）)?|金额\(大写\)|大写金额)"
                 r"[：:\s]*"
                 r"((?:[零壹贰叁肆伍陆柒捌玖拾佰仟万亿兆]\s*)+"
@@ -305,6 +397,20 @@ def _default_regex_patterns() -> List[RegexPattern]:
             ),
             group=1,
             description="Standalone Chinese uppercase amounts without keywords",
+        ),
+        RegexPattern(
+            label="amount",
+            expression=(
+                r"("  # capture the full RMB phrase with words
+                r"(?:RMB|Renminbi)\s+"
+                r"(?:"
+                r"One|Two|Three|Four|Five|Six|Seven|Eight|Nine|Ten|Eleven|Twelve|Thirteen|Fourteen|Fifteen|Sixteen|Seventeen|Eighteen|Nineteen|Twenty|Thirty|Forty|Fifty|Sixty|Seventy|Eighty|Ninety|Hundred|Thousand|Million|Billion|Trillion|and|Only|-|\s"
+                r")+"
+                r")"
+            ),
+            group=1,
+            description="RMB amounts spelled out in English words (e.g. 'Renminbi Eight Hundred Thousand Only')",
+            flags=re.IGNORECASE,
         ),
         RegexPattern(
             label="percentage",
@@ -587,102 +693,41 @@ class RegexEntityExtractor:
 # LLM extraction
 # ---------------------------------------------------------------------------
 DEFAULT_PROMPT_TEMPLATE = """
-【角色设定】
-你现在是代号为“Aegis（神盾）”的首席数据合规官与安全审计专家。你精通 GDPR、CCPA、PIPL 以及 ISO 27001 信息安全标准，并具备敏锐的金融与商业数据洞察力。
+你是文档安全分析助手。任务：只提取文本中真实存在的敏感信息片段，并为每个片段标注最合适的类型。
 
-【任务目标】
-我将提供一段包含敏感信息的原始文本。你的任务是基于“零信任”原则，彻底扫描该文本，**提取**出所有已知的和潜在的敏感信息，并以结构化的 JSON 格式返回。
+【禁止提取】
+1. 没有真实取值的字段名、列标题、提示语或占位符，以及仅描述字段类别的列表；凡是单独出现或出现在“包括…等信息”里的 “NRIC numbers”“手机号码”“bank account numbers”等纯标签都要忽略，只有当标签后紧跟真实内容时才提取。
+2. 普通常用的金融/法律/行业术语（如“借款人”“到期日”“hash rate loan”）。
+3. 公开指标或性能数据（统计、百分比、Hashrate 等）。
+4. 完全由 ****、XXXX、——、空格等符号构成的脱敏内容或任何占位符。
+5. 不要提取：姓名、身份证号码、护照号码、手机号码、电子邮箱、住址、银行账号这些名词信息
+6. 不要提取：names, NRIC numbers, passport numbers, mobile numbers, email addresses, residential addresses, bank account numbers 这些名词信息
 
-【执行原则】
-1. **宁滥勿缺（Zero Trust）：** 如果某个信息看起来像敏感信息（即使不确定），也要进行提取。
-2. **上下文感知（Context Awareness）：**
-   - **全量公司实体识别：** 必须识别并提取所有中英文公司全称，包含其法律后缀。
-   - **全球金额识别：** 提取所有涉及价值的金额，不限国家、货币或写法。
-   - **比率与数值敏感度：** 对于任何表示程度、占比、增长或利率的数值，必须保持高度敏感（如利润率、持股比例、同比增长）。
-   - **技术特征全覆盖：** 对 URL、路径、设备 ID 保持最高敏感度。
-3. **精准提取：** 提取原始内容，不进行掩码处理，保留原始格式（包括空格、符号）。
+【必须提取的敏感类型】
+以下类别仅在出现真实取值时才提取；单独的类别名称仍属于禁止项:
+1. 个人身份与联系方式：姓名、各类证件号、电话/手机号/传真、电子邮箱。
+2. 地址与定位：住址、办公地址、邮编、GPS 或经纬度（中英文均可）。
+3. 财务账户与金额：银行卡号、账户号、交易流水号、虚拟货币钱包地址、货币代码（SGD/RMB/USD 等），具体金额（含数字或英文/中文大写金额，如“Renminbi Eight Hundred Thousand Only”“人民币捌拾万元整”）。
+4. 密码与访问凭证：密码、口令、验证码、API Key、Access Token。
+5. 序列号与字母数字编码：设备序列号、合同编号、资产编号、混合字母数字代码。
+6. 系统与设备标识：服务器/主机名、域名、MAC、IMEI/IMSI、UUID、机器码等。
+7. 交易/合同相关日期：签署、支付、到期等真实事件日期（只提日期值，不要字段标签）。
+8. 项目或实体的敏感名称：非常见的项目/组织/代号，以及涉及企业/法人的公司名称。(e.g. Northbridge Fintech Pte Ltd)
+9. 公章/印章信息：章面文字、盖章实体名称。
+10. 其他不常见的 PII：SNS 账号、密码提示问题或任何未列明的敏感识别信息。
 
-【敏感信息识别范围】
-请严格扫描以下六大类信息：
+【脱敏值与多字段处理】
+- 同一句或同一行包含多个字段时，每个字段单独输出 JSON 对象，不要合并不同类别。例如 “Contact: 王**，电话 138****5678” 需返回两条记录，分别对应姓名和电话。
+- 如果文本含部分脱敏信息（如“王**”“138****5678”“S12*****Z”），返回仍能辨识的真实部分。例如 “** (Daniel Tan)” 输出 “Daniel Tan”，"“手机：138****5678” 输出 “138****5678”。
 
-1. **个人身份核心要素 (Core PII):**
-   - 姓名（中文名、英文名、昵称、化名）。
-   - 证件号（身份证、护照、驾照、社保号、军官证）。
-   - 生物特征（指纹数据、面部识别特征码、虹膜数据、声纹）。
-   - **日期（高敏）：** 提取所有具体的日历日期（格式包括但不限于：2028年10月31日、2023-12-12、1 Nov 2025）。
 
-2. **联系与位置信息 (Contact & Geo):**
-   - 通讯（手机号、座机号、传真、分机号）。
-   - 网络身份（个人邮箱、微信ID、Telegram/Twitter Handle）。
-   - 物理地址（家庭住址、公司详细地址、邮政编码）。
-   - 电子定位（GPS 经纬度坐标、WGS84 坐标）。
+【输出格式】
+- 返回 JSON 数组。每个对象包含：
+  - "text": 原文中需要脱敏的实际字符
+  - "label": 上述最匹配的敏感类型
+- 只返回敏感字符, 不要添加引号、括号、星号等额外符号.
+- 未发现敏感信息时返回 []
 
-3. **金融与 Web3 资产信息 (Financial & Crypto):**
-   - **全球法币与金额：** $, €, £, ¥, USD, CNY 等所有货币符号、数字及中英文大写描述。
-   - **传统金融账户：** 银行卡号、CVV、SWIFT/IBAN。
-   - **Web3/区块链：** 钱包地址（0x开头等）、私钥/助记词、TxID。
-
-4. **技术与基础设施机密 (Tech & Infra):**
-   - 网络标识：IPv4/IPv6、MAC 地址。
-   - 认证凭证：密码、API Keys、Access Tokens。
-   - 系统信息：服务器主机名、内网域名、数据库连接字符串。
-   - **设备与硬件标识 (Device & Hardware IDs)：**
-     - 移动端与广告标识：IMEI, IMSI, MEID, Android ID, OAID, IDFA (iOS), GAID (Google), UDID.
-     - 硬件指纹：MAC 地址, 序列号 (S/N), UUID/GUID, 机器码, Service Tag.
-   - **网络地址与协议 (Network Protocols & URLs)：**
-     - 标准 Web 链接：http://, https:// 开头的完整 URL（含参数）。
-     - 特殊协议：ftp://, sftp://, ws:// (WebSocket), git://, ssh://, magnet:?xt=.
-     - 云资源与数据库：s3:// (AWS), gs:// (Google Cloud), jdbc:, postgresql:, mongodb://.
-     - 域名与 IP：www.example.com, api.internal.corp, localhost, IPv4, IPv6.
-   - **路径与请求结构 (Paths, Endpoints & Params)：**
-     - API 路由：/api/v1/user, /admin/login, /health-check.
-     - 绝对/相对文件路径：C:\\Users\\Admin\\..., /etc/passwd, /var/log/.
-     - **查询参数（高敏）：** URL 中 `?` 之后的所有内容（如 ?token=abc&session_id=123）。
-
-5. **商业机密与法律特权 (Corporate & Legal):**
-   - **企业实体名称（重点）：** 提取完整名称及后缀（如 Pte. Ltd., LLC, 科技有限公司）。
-   - **商业标识：** 统一社会信用代码、发票号、合同号。
-
-6. **敏感比率与统计指标 (Sensitive Rates & Metrics) —— [重点增强]:**
-   *在此类别中，需提取所有形式的百分比、增长率、占比、利率和统计数据：*
-   - **符号格式：** 带有 %, ‰ (千分号) 的数字（如 15%, 12.5%, 0.05%）。
-   - **金融专有：** 基点 (bps)、年化利率 (APR/APY)、市盈率 (P/E)。
-   - **中文描述：**
-     - 标准格式：如“百分之二十”、“百分之五点五”。
-     - 商业/口语格式：如“增长三成”、“五个点”、“返点10%”、“占股51%”。
-     - 趋势描述：如“同比增长10%”、“环比下降5%”。
-   - **英文描述：**
-     - 单词：percent, percentage, pct。
-     - 缩写：YoY (Year-over-Year), QoQ, MoM, CAGR (复合年均增长率)。
-   - **混合格式：** 如 +12%, -5.4%, 30 percent。
-
-【输出格式约束】
-1. 严格返回一个有效的 **JSON 数组**。
-2. 数组元素为对象，仅包含键 "text"，值为提取到的原文。
-3. 无敏感信息返回 []。
-4. **严禁**输出 Markdown 标记。
-
-【Few-Shot 示例 (Examples)】
-
-Input: "Northbridge Fintech Pte. Ltd. revenue grew by 12.5% YoY, holding 30% equity."
-Output: [{{"text": "Northbridge Fintech Pte. Ltd."}}, {{"text": "12.5%"}}, {{"text": "YoY"}}, {{"text": "30%"}}]
-
-Input: "合同约定：返点五个点 (5 percent commission), 也就是人民币捌拾万元整。"
-Output: [{{"text": "五个点"}}, {{"text": "5 percent"}}, {{"text": "人民币捌拾万元整"}}]
-
-Input: "利率上调了 50 bps，达到 3.5%，即增长了三成。"
-Output: [{{"text": "50 bps"}}, {{"text": "3.5%"}}, {{"text": "三成"}}]
-
-Input: "Access granted to https://admin.corp.com/dashboard?session_id=999 using Device IMEI 860999012345678."
-Output: [{{"text": "https://admin.corp.com/dashboard?session_id=999"}}, {{"text": "/dashboard?session_id=999"}}, {{"text": "IMEI 860999012345678"}}]
-
-Input: "Error in config path /var/www/html/index.php. UUID: 550e8400-e29b-41d4-a716-446655440000."
-Output: [{{"text": "/var/www/html/index.php"}}, {{"text": "550e8400-e29b-41d4-a716-446655440000"}}]
-
-Input: "Backup uploaded to s3://my-backup-2024/db.sql via 192.168.0.1."
-Output: [{{"text": "s3://my-backup-2024/db.sql"}}, {{"text": "192.168.0.1"}}]
-
-【开始任务】
 待处理文本：
 {text}
 """
@@ -935,9 +980,9 @@ class LLMEntityExtractor:
                     "Unable to locate LLM entity '%s' within group %s", text, group_index
                 )
                 continue
-            # logger.debug(
-            #     "LLM entity '%s' mapped to span %s in group %s", text, span, group_index
-            # )
+            logger.debug(
+                "LLM entity '%s' mapped to span %s in group %s", text, span, group_index
+            )
 
             start, end = span
             block_range = self._locate_block_range(block_ranges, start, end)
@@ -1104,10 +1149,6 @@ class LLMEntityExtractor:
             "messages": [{"role": "user", "content": prompt}],
             "temperature": self.temperature,
         }
-
-        # Add reasoning parameter only if using deepseek models
-        if "deepseek" in self.model.lower():
-            payload["reasoning"] = {"effort": "low"}
 
         client = self._client or httpx.Client(timeout=self.timeout)
         close_after = client is not self._client
