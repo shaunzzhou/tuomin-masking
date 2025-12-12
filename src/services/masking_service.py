@@ -344,8 +344,8 @@ class MaskingService:
         if page_index is None:
             # DOCX/PPTX 不需要页码信息（它们直接修改文本内容，不生成 mask_regions）
             # 只对 PDF/Image 格式打印调试信息
-            # if processing_type in ["text", "image"]:
-            #     logger.debug(f"Block {original_block.block_id} (processing_type={processing_type}) 没有页码信息，无法生成 mask_regions")
+            if processing_type in ["text", "image"]:
+                logger.debug(f"Block {original_block.block_id} (processing_type={processing_type}) 没有页码信息，无法生成 mask_regions")
             return []
         
         # 根据 processing_type 选择不同的处理方式
@@ -360,7 +360,7 @@ class MaskingService:
                 detected_entities, original_block, content, page_index, metadata
             )
         else:
-            # logger.debug(f"Block {original_block.block_id} 的 processing_type '{processing_type}' 不支持生成 mask_regions")
+            logger.debug(f"Block {original_block.block_id} 的 processing_type '{processing_type}' 不支持生成 mask_regions")
             return []
     
     def _generate_mask_regions_for_text(
@@ -376,7 +376,7 @@ class MaskingService:
         char_spans = metadata.get("char_spans")
         
         if not spans:
-            # logger.debug(f"Block {original_block.block_id} 没有 spans 信息，无法生成 mask_regions")
+            logger.debug(f"Block {original_block.block_id} 没有 spans 信息，无法生成 mask_regions")
             return []
         
         mask_regions = []
@@ -395,7 +395,7 @@ class MaskingService:
             )
 
             if not bboxes:
-                # logger.debug(f"实体 '{original_text}' (pos {start}-{end}) 无法找到对应的 bbox")
+                logger.debug(f"实体 '{original_text}' (pos {start}-{end}) 无法找到对应的 bbox")
                 continue
 
             # 获取字体信息
@@ -442,7 +442,7 @@ class MaskingService:
         image_xref = metadata.get("image_xref")
         
         if not ocr_segments:
-            # logger.debug(f"Block {original_block.block_id} 没有 ocr_segments 信息，无法生成 mask_regions")
+            logger.debug(f"Block {original_block.block_id} 没有 ocr_segments 信息，无法生成 mask_regions")
             return []
         
         # 检查是否有 image_xref（PDF 内嵌图片）
@@ -495,7 +495,7 @@ class MaskingService:
                     pixel_bboxes.append(cropped_bbox)
             
             if not pixel_bboxes:
-                # logger.debug(f"OCR实体 '{original_text}' (pos {start}-{end}) 无法找到对应的 bbox")
+                logger.debug(f"OCR实体 '{original_text}' (pos {start}-{end}) 无法找到对应的 bbox")
                 continue
             
             if use_image_masking:

@@ -605,9 +605,9 @@ class RegexEntityExtractor:
                         start = match.start(pattern_cfg.group)
                         end = match.end(pattern_cfg.group)
                     except IndexError:
-                        # logger.debug(
-                        #     "Pattern %s produced no group %s", pattern_cfg.label, pattern_cfg.group
-                        # )
+                        logger.debug(
+                            "Pattern %s produced no group %s", pattern_cfg.label, pattern_cfg.group
+                        )
                         continue
 
                     if not raw_text:
@@ -639,19 +639,19 @@ class RegexEntityExtractor:
 
                     key = (start, end, entity_text)
                     # 添加结构化日志
-                    # logger.debug(
-                    #     "regex.entity",
-                    #     extra={
-                    #         "payload": {
-                    #             "label": pattern_cfg.label,
-                    #             "text": entity_text,
-                    #             "start": start,
-                    #             "end": end,
-                    #             "confidence": pattern_cfg.confidence,
-                    #             "pattern": pattern_cfg.expression,
-                    #         }
-                    #     },
-                    # )
+                    logger.debug(
+                        "regex.entity",
+                        extra={
+                            "payload": {
+                                "label": pattern_cfg.label,
+                                "text": entity_text,
+                                "start": start,
+                                "end": end,
+                                "confidence": pattern_cfg.confidence,
+                                "pattern": pattern_cfg.expression,
+                            }
+                        },
+                    )
                     if key in seen:
                         continue
 
@@ -671,7 +671,7 @@ class RegexEntityExtractor:
                 logger.warning("Regex extractor failed for %s: %s", pattern_cfg.label, exc)
 
         entities.sort(key=lambda item: item["start"])
-        # logger.debug("Regex extractor found %d entities", len(entities))
+        logger.debug("Regex extractor found %d entities", len(entities))
         return entities
 
     def _normalise_url(self, value: str) -> Tuple[str, int]:
@@ -783,7 +783,7 @@ class LLMEntityExtractor:
         if not text or not text.strip():
             return []
         if not self._enabled:
-            # logger.debug("LLM extractor skipped because it is disabled")
+            logger.debug("LLM extractor skipped because it is disabled")
             return []
 
         entities: List[Dict[str, Any]] = []
@@ -818,7 +818,7 @@ class LLMEntityExtractor:
                     entities.append(normalized)
 
         entities.sort(key=lambda item: item["start"])
-        # logger.debug("LLM extractor found %d entities", len(entities))
+        logger.debug("LLM extractor found %d entities", len(entities))
         return entities
 
     def extract_entities_for_blocks(
@@ -862,12 +862,12 @@ class LLMEntityExtractor:
         if not segment:
             return []
 
-        # logger.debug(
-        #     "LLM extractor processing segment (provider=%s, model=%s, length=%d)",
-        #     self.provider,
-        #     self.model,
-        #     len(segment),
-        # )
+        logger.debug(
+            "LLM extractor processing segment (provider=%s, model=%s, length=%d)",
+            self.provider,
+            self.model,
+            len(segment),
+        )
 
         prompt = self.prompt_template.format(
             text=segment,
@@ -875,10 +875,10 @@ class LLMEntityExtractor:
             label_options=", ".join(self.label_options),
         )
         llm_entities = self._call_llm(prompt)
-        # if llm_entities:
-        #     logger.debug("LLM segment %s returned: %s", segment_index, llm_entities)
-        # if not llm_entities:
-        #     logger.debug("LLM extractor returned no entities for segment")
+        if llm_entities:
+            logger.debug("LLM segment %s returned: %s", segment_index, llm_entities)
+        if not llm_entities:
+            logger.debug("LLM extractor returned no entities for segment")
         return llm_entities
 
     # Internal helpers ------------------------------------------------------
@@ -940,12 +940,12 @@ class LLMEntityExtractor:
             segment_id=f"group_{group_index}",
             text=group_text,
         )
-        # logger.debug("LLM prompt for group %s: %s", group_index, prompt)
-        # logger.debug(
-        #     "LLM extractor processing block group %s with %d blocks",
-        #     group_index,
-        #     len(group),
-        # )
+        logger.debug("LLM prompt for group %s: %s", group_index, prompt)
+        logger.debug(
+            "LLM extractor processing block group %s with %d blocks",
+            group_index,
+            len(group),
+        )
 
         raw_entities = self._call_llm(prompt)
         if not raw_entities:
@@ -976,27 +976,27 @@ class LLMEntityExtractor:
             )
 
             if span is None:
-                # logger.debug(
-                #     "Unable to locate LLM entity '%s' within group %s", text, group_index
-                # )
+                logger.debug(
+                    "Unable to locate LLM entity '%s' within group %s", text, group_index
+                )
                 continue
-            # logger.debug(
-            #     "LLM entity '%s' mapped to span %s in group %s", text, span, group_index
-            # )
+            logger.debug(
+                "LLM entity '%s' mapped to span %s in group %s", text, span, group_index
+            )
 
             start, end = span
             block_range = self._locate_block_range(block_ranges, start, end)
             if not block_range:
-                # logger.debug(
-                #     "Unable to map entity '%s' to block (group %s)", text, group_index
-                # )
+                logger.debug(
+                    "Unable to map entity '%s' to block (group %s)", text, group_index
+                )
                 continue
 
             start_in_block = start - block_range["start"]
             if start_in_block < 0:
-                # logger.debug(
-                #     "Span %s-%s starts before block %s", start, end, block_range["block_id"]
-                # )
+                logger.debug(
+                    "Span %s-%s starts before block %s", start, end, block_range["block_id"]
+                )
                 continue
             group_results.append(
                 {
@@ -1137,7 +1137,7 @@ class LLMEntityExtractor:
 
     def _call_http_endpoint(self, prompt: str) -> List[Dict[str, Any]]:
         if not self.endpoint:
-            # logger.debug("HTTP LLM endpoint not configured")
+            logger.debug("HTTP LLM endpoint not configured")
             return []
         headers = {"Content-Type": "application/json"}
         if self.api_key:
@@ -1161,12 +1161,12 @@ class LLMEntityExtractor:
             if close_after:
                 client.close()
 
-        # logger.debug(
-        #     "LLM raw response (provider=%s, model=%s): %s",
-        #     self.provider,
-        #     self.model,
-        #     data,
-        # )
+        logger.debug(
+            "LLM raw response (provider=%s, model=%s): %s",
+            self.provider,
+            self.model,
+            data,
+        )
 
         return self._parse_response_payload(data)
 
@@ -1191,7 +1191,7 @@ class LLMEntityExtractor:
         if isinstance(data, list):
             return [self._ensure_entity_dict(item) for item in data]
 
-        # logger.debug("Unexpected LLM response payload: %s", data)
+        logger.debug("Unexpected LLM response payload: %s", data)
         return []
 
     def _parse_response_content(self, content: str) -> List[Dict[str, Any]]:
@@ -1202,7 +1202,7 @@ class LLMEntityExtractor:
         try:
             parsed = json.loads(cleaned)
         except json.JSONDecodeError:
-            # logger.debug("LLM content is not valid JSON: %s", content)
+            logger.debug("LLM content is not valid JSON: %s", content)
             return []
 
         return self._parse_response_payload(parsed)
@@ -1265,10 +1265,10 @@ class LLMEntityExtractor:
         else:
             # 调用新的 _locate_text_in_segment，它现在返回 List[Tuple[int, str]]
             located_matches = self._locate_text_in_segment(segment, text)
-            # logger.debug(f"_normalise_llm_entity located_matches: \n{located_matches}\n")
+            logger.debug(f"_normalise_llm_entity located_matches: \n{located_matches}\n")
 
             if not located_matches:
-                # logger.debug("Could not align LLM entity '%s' within segment", text)
+                logger.debug("Could not align LLM entity '%s' within segment", text)
                 return []
 
             # 遍历所有找到的匹配项
@@ -1360,10 +1360,10 @@ class LLMEntityExtractor:
                     break
 
                 matches.append((idx, variant))
-                # logger.debug(
-                #     "Aligned LLM entity variant '%s' for original '%s' at index %d",
-                #     variant, text, idx
-                # )
+                logger.debug(
+                    "Aligned LLM entity variant '%s' for original '%s' at index %d",
+                    variant, text, idx
+                )
                 # 移动到当前匹配变体之后继续查找
                 start = idx + len(variant)
 
@@ -1496,7 +1496,7 @@ class CombinedEntityExtractor:
 
                 alignment = self._align_entity_in_block(block_text, text, used_ranges)
                 if not alignment:
-                    # logger.debug("Unable to align LLM entity '%s' in block %s", text, block_id)
+                    logger.debug("Unable to align LLM entity '%s' in block %s", text, block_id)
                     continue
                 start, end = alignment
                 used_ranges.add((start, end))
@@ -1568,12 +1568,12 @@ class CombinedEntityExtractor:
             combined.append(entity)
 
         combined.sort(key=lambda item: item.get("start", 0))
-        # logger.debug(
-        #     "Combined extractor returning %d entities (regex=%d, llm=%d)",
-        #     len(combined),
-        #     len(regex_entities),
-        #     len(llm_entities),
-        # )
+        logger.debug(
+            "Combined extractor returning %d entities (regex=%d, llm=%d)",
+            len(combined),
+            len(regex_entities),
+            len(llm_entities),
+        )
         return combined
 
     def _align_entity_in_block(

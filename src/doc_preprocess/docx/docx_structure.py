@@ -201,18 +201,18 @@ class DocxStructureExtractor:
                 continue
             image_part = related_parts.get(rel_id)
             if image_part is None:
-                # logger.debug(
-                #     "docx.image.missing_part",
-                #     extra={"payload": {"rel_id": rel_id}},
-                # )
+                logger.debug(
+                    "docx.image.missing_part",
+                    extra={"payload": {"rel_id": rel_id}},
+                )
                 continue
 
             blob = getattr(image_part, "blob", None)
             if not blob:
-                # logger.debug(
-                #     "docx.image.empty_blob",
-                #     extra={"payload": {"rel_id": rel_id}},
-                # )
+                logger.debug(
+                    "docx.image.empty_blob",
+                    extra={"payload": {"rel_id": rel_id}},
+                )
                 continue
 
             content_type = getattr(image_part, "content_type", "")
@@ -296,17 +296,17 @@ class DocxStructureExtractor:
 
         block_text = "".join(block_parts)
         if block_text:
-            # logger.debug(
-            #     "docx.block.aggregated",
-            #     extra={
-            #         "payload": {
-            #             "container": container,
-            #             "metadata": metadata,
-            #             "run_count": len(block_segments),
-            #             "text_length": len(block_text),
-            #         }
-            #     },
-            # )
+            logger.debug(
+                "docx.block.aggregated",
+                extra={
+                    "payload": {
+                        "container": container,
+                        "metadata": metadata,
+                        "run_count": len(block_segments),
+                        "text_length": len(block_text),
+                    }
+                },
+            )
             blocks.append(
                 DocxTextBlock(
                     text=block_text,

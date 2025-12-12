@@ -158,18 +158,18 @@ class DocumentMasker:
             检测到的实体列表
         """
         # 1. 记录原文
-        # logger.debug(
-        #     "entity.detection.start",
-        #     extra={
-        #         "payload": {
-        #             "block_id": block_id,
-        #             "step": "1_original_content",
-        #             "original_content": content,
-        #             "content_length": len(content),
-        #         }
-        #     },
-        # )
-        # logger.debug(f"entity.detection.original_content: \n{content}\n")
+        logger.debug(
+            "entity.detection.start",
+            extra={
+                "payload": {
+                    "block_id": block_id,
+                    "step": "1_original_content",
+                    "original_content": content,
+                    "content_length": len(content),
+                }
+            },
+        )
+        logger.debug(f"entity.detection.original_content: \n{content}\n")
 
         all_entities = []
 
@@ -181,44 +181,44 @@ class DocumentMasker:
             all_entities.append(entity)
         
         # 2. 记录Regex检测结果
-        # logger.debug(
-        #     "entity.detection.regex_complete",
-        #     extra={
-        #         "payload": {
-        #             "block_id": block_id,
-        #             "step": "2_regex_detection",
-        #             "regex_entities_count": len(regex_entities),
-        #             "regex_entities": [
-        #                 {
-        #                     "text": entity.get('text'),
-        #                     "label": entity.get('label'),
-        #                     "start": entity.get('start'),
-        #                     "end": entity.get('end'),
-        #                     "confidence": entity.get('confidence'),
-        #                 }
-        #                 for entity in regex_entities
-        #             ]
-        #         }
-        #     },
-        # )
+        logger.debug(
+            "entity.detection.regex_complete",
+            extra={
+                "payload": {
+                    "block_id": block_id,
+                    "step": "2_regex_detection",
+                    "regex_entities_count": len(regex_entities),
+                    "regex_entities": [
+                        {
+                            "text": entity.get('text'),
+                            "label": entity.get('label'),
+                            "start": entity.get('start'),
+                            "end": entity.get('end'),
+                            "confidence": entity.get('confidence'),
+                        }
+                        for entity in regex_entities
+                    ]
+                }
+            },
+        )
         
         # 阶段2: 准备LLM输入（用***替换regex实体）
         masked_for_llm = self._mask_regex_entities_for_llm(content, regex_entities)
         llm_input_content = self._prepare_llm_input(masked_for_llm, block_type)
 
         # 3. 记录LLM输入内容
-        # logger.debug(
-        #     "entity.detection.llm_input",
-        #     extra={
-        #         "payload": {
-        #             "block_id": block_id,
-        #             "step": "3_llm_input_content",
-        #             "llm_input_content": llm_input_content,
-        #             "masked_entities_count": len(regex_entities),
-        #         }
-        #     },
-        # )
-        # logger.debug(f"entity.detection.llm_input_content: \n{llm_input_content}\n")
+        logger.debug(
+            "entity.detection.llm_input",
+            extra={
+                "payload": {
+                    "block_id": block_id,
+                    "step": "3_llm_input_content",
+                    "llm_input_content": llm_input_content,
+                    "masked_entities_count": len(regex_entities),
+                }
+            },
+        )
+        logger.debug(f"entity.detection.llm_input_content: \n{llm_input_content}\n")
 
         original_llm_entities = []
         # LLM检测 - 直接处理，不分段
@@ -226,25 +226,25 @@ class DocumentMasker:
             llm_entities = self._extract_entities_direct_llm(llm_input_content)
 
             # 4. 记录LLM原始输出
-            # logger.debug(
-            #     "entity.detection.llm_raw_output",
-            #     extra={
-            #         "payload": {
-            #             "block_id": block_id,
-            #             "step": "4_llm_raw_output",
-            #             "llm_raw_entities": [
-            #                 {
-            #                     "text": entity.get('text'),
-            #                     "label": entity.get('label'),
-            #                     "start": entity.get('start'),
-            #                     "end": entity.get('end'),
-            #                     "confidence": entity.get('confidence'),
-            #                 }
-            #                 for entity in llm_entities
-            #             ]
-            #         }
-            #     },
-            # )
+            logger.debug(
+                "entity.detection.llm_raw_output",
+                extra={
+                    "payload": {
+                        "block_id": block_id,
+                        "step": "4_llm_raw_output",
+                        "llm_raw_entities": [
+                            {
+                                "text": entity.get('text'),
+                                "label": entity.get('label'),
+                                "start": entity.get('start'),
+                                "end": entity.get('end'),
+                                "confidence": entity.get('confidence'),
+                            }
+                            for entity in llm_entities
+                        ]
+                    }
+                },
+            )
 
             # 将LLM实体的位置映射回原始文本
             original_llm_entities = self._map_llm_entities_to_original(
@@ -255,32 +255,32 @@ class DocumentMasker:
             # original_llm_entities = llm_entities
 
             # 5. 记录LLM映射后的结果
-            # logger.debug(
-            #     "entity.detection.llm_mapped",
-            #     extra={
-            #         "payload": {
-            #             "block_id": block_id,
-            #             "step": "5_llm_mapped_entities",
-            #             "llm_mapped_entities": [
-            #                 {
-            #                     "text": entity.get('text'),
-            #                     "label": entity.get('label'),
-            #                     "start": entity.get('start'),
-            #                     "end": entity.get('end'),
-            #                     "confidence": entity.get('confidence'),
-            #                 }
-            #                 for entity in original_llm_entities
-            #             ]
-            #         }
-            #     },
-            # )
+            logger.debug(
+                "entity.detection.llm_mapped",
+                extra={
+                    "payload": {
+                        "block_id": block_id,
+                        "step": "5_llm_mapped_entities",
+                        "llm_mapped_entities": [
+                            {
+                                "text": entity.get('text'),
+                                "label": entity.get('label'),
+                                "start": entity.get('start'),
+                                "end": entity.get('end'),
+                                "confidence": entity.get('confidence'),
+                            }
+                            for entity in original_llm_entities
+                        ]
+                    }
+                },
+            )
 
             for entity in original_llm_entities:
                 entity['detected_by'] = 'llm'
                 entity['block_id'] = block_id
                 all_entities.append(entity)
 
-        # logger.debug(f"_two_stage_entity_detection not deduplicate all_entities: \n{all_entities}\n")
+        logger.debug(f"_two_stage_entity_detection not deduplicate all_entities: \n{all_entities}\n")
         # 去重和排序
         all_entities = self._deduplicate_entities(all_entities)
         all_entities = self._filter_invalid_entities(all_entities)
@@ -288,46 +288,46 @@ class DocumentMasker:
         # logger.debug(f"_two_stage_entity_detection deduplicate all_entities: \n{all_entities}\n")
 
         # 6. 记录最终结果汇总（INFO级别 - 生产环境需要）
-        # logger.info(
-        #     "entity.detection.summary",
-        #     extra={
-        #         "payload": {
-        #             "block_id": block_id,
-        #             "total_entities": len(all_entities),
-        #             "entities_by_source": {
-        #                 "regex": len([e for e in all_entities if e.get('detected_by') == 'regex']),
-        #                 "llm": len([e for e in all_entities if e.get('detected_by') == 'llm']),
-        #             },
-        #             "entities_by_type": {
-        #                 label: len([e for e in all_entities if e.get('label') == label])
-        #                 for label in set(entity.get('label', 'unknown') for entity in all_entities)
-        #             } if all_entities else {}
-        #         }
-        #     },
-        # )
+        logger.info(
+            "entity.detection.summary",
+            extra={
+                "payload": {
+                    "block_id": block_id,
+                    "total_entities": len(all_entities),
+                    "entities_by_source": {
+                        "regex": len([e for e in all_entities if e.get('detected_by') == 'regex']),
+                        "llm": len([e for e in all_entities if e.get('detected_by') == 'llm']),
+                    },
+                    "entities_by_type": {
+                        label: len([e for e in all_entities if e.get('label') == label])
+                        for label in set(entity.get('label', 'unknown') for entity in all_entities)
+                    } if all_entities else {}
+                }
+            },
+        )
 
         # 记录详细实体信息（DEBUG级别 - 调试时需要）
-        # if all_entities:
-        #     logger.info(
-        #         "entity.detection.final_details",
-        #         extra={
-        #             "payload": {
-        #                 "block_id": block_id,
-        #                 "step": "6_final_entities",
-        #                 "final_entities": [
-        #                     {
-        #                         "text": entity.get('text'),
-        #                         "label": entity.get('label'),
-        #                         "start": entity.get('start'),
-        #                         "end": entity.get('end'),
-        #                         "confidence": entity.get('confidence'),
-        #                         "detected_by": entity.get('detected_by'),
-        #                     }
-        #                     for entity in all_entities
-        #                 ]
-        #             }
-        #         },
-        #     )
+        if all_entities:
+            logger.info(
+                "entity.detection.final_details",
+                extra={
+                    "payload": {
+                        "block_id": block_id,
+                        "step": "6_final_entities",
+                        "final_entities": [
+                            {
+                                "text": entity.get('text'),
+                                "label": entity.get('label'),
+                                "start": entity.get('start'),
+                                "end": entity.get('end'),
+                                "confidence": entity.get('confidence'),
+                                "detected_by": entity.get('detected_by'),
+                            }
+                            for entity in all_entities
+                        ]
+                    }
+                },
+            )
 
         return all_entities
 
@@ -606,7 +606,7 @@ class DocumentMasker:
             # segment_id="direct_call",
             # label_options=", ".join(llm_extractor.label_options)
         )
-        # logger.debug(f"_extract_entities_direct_llm prompt: \n{prompt}\n")
+        logger.debug(f"_extract_entities_direct_llm prompt: \n{prompt}\n")
 
         # 3. 定义重试参数
         max_retries = 3
@@ -627,16 +627,16 @@ class DocumentMasker:
                         normalized_entities.extend(normalized)
 
                 # # 记录日志并返回结果
-                # if normalized_entities:
-                #     logger.debug(
-                #         "llm.direct.entities",
-                #         extra={
-                #             "payload": {
-                #                 "entities": normalized_entities,
-                #                 "preview": llm_content[:120],
-                #             }
-                #         },
-                #     )
+                if normalized_entities:
+                    logger.debug(
+                        "llm.direct.entities",
+                        extra={
+                            "payload": {
+                                "entities": normalized_entities,
+                                "preview": llm_content[:120],
+                            }
+                        },
+                    )
 
                 # 成功获取结果，直接返回
                 return normalized_entities

@@ -511,40 +511,40 @@ def _log_mask_diagnostics(
         ]
     _DIAGNOSTIC_RECORDS.append(record)
 
-    # logger.debug(
-    #     "Mask diagnostics for block %s range (%d, %d): char_spans=%s",
-    #     block_id,
-    #     start,
-    #     end,
-    #     "available" if char_list else "missing",
-    # )
-    # logger.debug("Original text slice: %r", original_text[max(0, start - 20) : min(len(original_text), end + 20)])
-    # logger.debug("Masked text slice:   %r", masked_text[max(0, start - 20) : min(len(masked_text), end + 20)])
+    logger.debug(
+        "Mask diagnostics for block %s range (%d, %d): char_spans=%s",
+        block_id,
+        start,
+        end,
+        "available" if char_list else "missing",
+    )
+    logger.debug("Original text slice: %r", original_text[max(0, start - 20) : min(len(original_text), end + 20)])
+    logger.debug("Masked text slice:   %r", masked_text[max(0, start - 20) : min(len(masked_text), end + 20)])
 
     for idx, span in enumerate(span_list):
         if idx >= 10:
-            # logger.debug("... %d additional spans omitted", len(span_list) - idx)
+            logger.debug("... %d additional spans omitted", len(span_list) - idx)
             break
-        # logger.debug(
-        #     " span[%d]: start=%s end=%s bbox=%s text=%r",
-        #     idx,
-        #     span.get("start"),
-        #     span.get("end"),
-        #     span.get("bbox"),
-        #     span.get("text"),
-        # )
+        logger.debug(
+            " span[%d]: start=%s end=%s bbox=%s text=%r",
+            idx,
+            span.get("start"),
+            span.get("end"),
+            span.get("bbox"),
+            span.get("text"),
+        )
 
     if char_list:
         for idx, char in enumerate(char_list):
             if idx >= 30:
                 logger.debug(" ... %d additional char boxes omitted", len(char_list) - idx)
                 break
-            # logger.debug(
-            #     "  char[%d]: start=%s end=%s line=%s bbox=%s char=%r",
-            #     idx,
-            #     char.get("start"),
-            #     char.get("end"),
-            #     char.get("line_index"),
-            #     char.get("bbox"),
-            #     char.get("char"),
-            # )
+            logger.debug(
+                "  char[%d]: start=%s end=%s line=%s bbox=%s char=%r",
+                idx,
+                char.get("start"),
+                char.get("end"),
+                char.get("line_index"),
+                char.get("bbox"),
+                char.get("char"),
+            )
