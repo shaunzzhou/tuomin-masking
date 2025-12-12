@@ -134,6 +134,17 @@ def _default_regex_patterns() -> List[RegexPattern]:
             description="Chinese landline numbers (allowing whitespace or hyphen separators)",
         ),
         RegexPattern(
+            label="phone_number",
+            expression=r"(?:电话|联系电话|Tel|TEL|Phone|Mobile|Mob\.?)[：:]?\s*(\+?(?:\d[\s-]?){7,16}\d)",
+            group=1,
+            description="Keyword-prefixed phone numbers allowing international separators",
+        ),
+        RegexPattern(
+            label="phone_number",
+            expression=r"(?<!\d)(?:\+|00)(?:\d[\s-]?){7,16}\d(?!\d)",
+            description="International phone numbers with +/00 country prefix",
+        ),
+        RegexPattern(
             label="email",
             expression=r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[A-Za-z]{2,}",
             description="Email addresses",
@@ -207,6 +218,26 @@ def _default_regex_patterns() -> List[RegexPattern]:
             description="Chinese passport format",
         ),
         RegexPattern(
+            label="national_id",
+            expression=r"\b[STFGstfg]\d{7}[A-Za-z]\b",
+            description="Singapore NRIC/FIN format",
+        ),
+        RegexPattern(
+            label="national_id",
+            expression=r"\b[A-Z]{1,2}\d{6}\([0-9A]\)\b",
+            description="Hong Kong identity card format",
+        ),
+        RegexPattern(
+            label="national_id",
+            expression=r"\b[A-Z][1289]\d{8}\b",
+            description="Taiwan national identification format",
+        ),
+        RegexPattern(
+            label="national_id",
+            expression=r"\b\d{3}-\d{2}-\d{4}\b",
+            description="US Social Security Number format",
+        ),
+        RegexPattern(
             label="bank_card",
             expression=r"(?<!\d)(?:\d[\s-]?){15,18}\d(?!\d)",
             description="Generic bank card numbers allowing separators",
@@ -238,6 +269,23 @@ def _default_regex_patterns() -> List[RegexPattern]:
             description="Contract numbers with keyword allowing separators",
         ),
         RegexPattern(
+            label="account_number",
+            expression=r"(?:SWIFT|BIC)[：:]?\s*([A-Z]{4}[A-Z]{2}[A-Z0-9]{2}(?:[A-Z0-9]{3})?)",
+            group=1,
+            description="SWIFT/BIC codes with keyword prefix",
+        ),
+        RegexPattern(
+            label="account_number",
+            expression=r"\b[A-Z]{2}\d{2}[A-Z0-9]{11,30}\b",
+            description="Generic IBAN format (country + checksum + BBAN)",
+        ),
+        RegexPattern(
+            label="account_number",
+            expression=r"(?:Routing Number|ABA Routing|Routing No\.?)[：:]?\s*(\d{9})",
+            group=1,
+            description="US ABA routing numbers with keyword prefix",
+        ),
+        RegexPattern(
             label="business_license",
             expression=r"(?:统一社会信用代码|Social Credit Code)[：:]?\s*([A-Za-z0-9\s]{8,18})",
             group=1,
@@ -255,6 +303,23 @@ def _default_regex_patterns() -> List[RegexPattern]:
             ),
             description="Multi-part system usernames or IDs such as GRAP_ADMIN_01",
             flags=re.IGNORECASE,
+        ),
+        # Device / system identifiers ----------------------------------------
+        RegexPattern(
+            label="id_number",
+            expression=r"\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b",
+            description="MAC address with colon or hyphen separators",
+        ),
+        RegexPattern(
+            label="id_number",
+            expression=r"\b[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}\b",
+            description="UUID/GUID format",
+        ),
+        RegexPattern(
+            label="id_number",
+            expression=r"(?:IMEI)[：:\s-]*([0-9]{14,17})",
+            group=1,
+            description="IMEI number following IMEI keyword",
         ),
         # Money / date -------------------------------------------------------
         RegexPattern(
@@ -332,6 +397,20 @@ def _default_regex_patterns() -> List[RegexPattern]:
             ),
             group=1,
             description="Standalone Chinese uppercase amounts without keywords",
+        ),
+        RegexPattern(
+            label="amount",
+            expression=(
+                r"("  # capture the full RMB phrase with words
+                r"(?:RMB|Renminbi)\s+"
+                r"(?:"
+                r"One|Two|Three|Four|Five|Six|Seven|Eight|Nine|Ten|Eleven|Twelve|Thirteen|Fourteen|Fifteen|Sixteen|Seventeen|Eighteen|Nineteen|Twenty|Thirty|Forty|Fifty|Sixty|Seventy|Eighty|Ninety|Hundred|Thousand|Million|Billion|Trillion|and|Only|-|\s"
+                r")+"
+                r")"
+            ),
+            group=1,
+            description="RMB amounts spelled out in English words (e.g. 'Renminbi Eight Hundred Thousand Only')",
+            flags=re.IGNORECASE,
         ),
         RegexPattern(
             label="percentage",
@@ -614,54 +693,39 @@ class RegexEntityExtractor:
 # LLM extraction
 # ---------------------------------------------------------------------------
 DEFAULT_PROMPT_TEMPLATE = """
-你是文档安全分析助手。请在以下文本中仅提取确实属于敏感信息的片段，并给出类型与置信度。务必严格遵循约束：
-【严禁提取】
-- 任何仅为字段名称、列标题、占位符或说明文字的词语(如"Name","API Key","身份证号码" 等)，若不包含实际值或内容，必须忽略
-- 普通的金融术语、法律术语、行业常用词(如“借款人”“到期日”“hash rate loan”)
-- 统计指标、百分比、性能数据、Hashrate 等公开指标
-- 不含具体值或只含符号/空格的字段（如“地址：—”“NRIC: *********”）
+你是文档安全分析助手。任务：只提取文本中真实存在的敏感信息片段，并为每个片段标注最合适的类型。
 
-【必须提取】
-1. 个人身份与联系方式（仅在出现真实内容时）
-   - 中文/英文/拼音姓名
-   - 证件号（身份证、护照、驾照、社保号等)
-   - 电话/手机号、传真、电子邮箱
-2. 地址与定位
-   - 详细住址、办公地址、邮编、GPS 或经纬度
-3. 财务账户与金额
-   - 银行卡号、账户号、交易流水号、虚拟货币钱包地址
-   - 具体金额（数字或人民币大写金额）
-   - 货币代码（如 SGD/RMB/USD）
-4. 密码与访问凭证
-   - 密码、口令、验证码、API Key、Access Token
-5. 序列号与字母数字编码
-   - 设备序列号、合同编号、资产编号、字母数字组合代码
-6. 系统与设备标识
-   - 服务器/主机名、域名、MAC 地址、IMEI/IMSI、UUID/机器码等可识别设备或系统的信息
-7. 交易/合同相关日期
-   - 仅提具体的事件日期（签署日、支付日、到期日等），不要提字段标签本身
-8. 项目或实体的敏感名称
-   - 未公开或保密项目/组织/代号的名称
-   - 涉及特定企业/法人且具有敏感性的公司名称（如盖章实体、合同相对方等）
-9. 公章/印章信息
-   - 章面文字、盖章实体名称
-10. 其他常见 PII（如 SNS 账号、密码提示问题等）
+【禁止提取】
+1. 没有真实取值的字段名、列标题、提示语或占位符，以及仅描述字段类别的列表；凡是单独出现或出现在“包括…等信息”里的 “NRIC numbers”“手机号码”“bank account numbers”等纯标签都要忽略，只有当标签后紧跟真实内容时才提取（如“不要提取：包括姓名、身份证号码、手机号码等信息；必须提取：姓名：王华，手机号码 13812345678”）。
+2. 普通常用的金融/法律/行业术语（如“借款人”“到期日”“hash rate loan”）。
+3. 公开指标或性能数据（统计、百分比、Hashrate 等）。
+4. 完全由 ****、XXXX、——、空格等符号构成的脱敏内容或任何占位符。
 
-【示例】
-- “Full Name:” → 不输出（没有值）
-- “Full Name: 张三” → 输出 “张三”
-- “护照号码：E12345678” → 输出 “E12345678”
-- “护照号码：” → 不输出
-- “Registered Address: 10 Marina View” → 输出 “10 Marina View”
-- “RMB 800,000.00” → 输出 “800,000.00”
+【必须提取的敏感类型】
+以下类别仅在出现真实取值时才提取；单独的类别名称仍属于禁止项:
+1. 个人身份与联系方式：姓名、各类证件号、电话/手机号/传真、电子邮箱。
+2. 地址与定位：住址、办公地址、邮编、GPS 或经纬度（中英文均可）。
+3. 财务账户与金额：银行卡号、账户号、交易流水号、虚拟货币钱包地址、货币代码（SGD/RMB/USD 等），具体金额（含数字或英文/中文大写金额，如“Renminbi Eight Hundred Thousand Only”“人民币捌拾万元整”）。
+4. 密码与访问凭证：密码、口令、验证码、API Key、Access Token。
+5. 序列号与字母数字编码：设备序列号、合同编号、资产编号、混合字母数字代码。
+6. 系统与设备标识：服务器/主机名、域名、MAC、IMEI/IMSI、UUID、机器码等。
+7. 交易/合同相关日期：签署、支付、到期等真实事件日期（只提日期值，不要字段标签）。
+8. 项目或实体的敏感名称：非常见的项目/组织/代号，以及涉及企业/法人的公司名称。(e.g. Northbridge Fintech Pte Ltd)
+9. 公章/印章信息：章面文字、盖章实体名称。
+10. 其他不常见的 PII：SNS 账号、密码提示问题或任何未列明的敏感识别信息。
 
-【输出要求】
+【脱敏值与多字段处理】
+- 同一句或同一行包含多个字段时，每个字段单独输出 JSON 对象，不要合并不同类别。例如 “Contact: 王**，电话 138****5678” 需返回两条记录，分别对应姓名和电话。
+- 如果文本含部分脱敏信息（如“王**”“138****5678”“S12*****Z”），返回仍能辨识的真实部分。例如 “** (Daniel Tan)” 输出 “Daniel Tan”，"“手机：138****5678” 输出 “138****5678”。
+
+
+【输出格式】
 - 返回 JSON 数组。每个对象包含：
-  - "text": 原文片段 (与原文一致，不要做任何修改)
-  - "category": 上述对应的敏感类型
-  - "confidence": 0~1 之间的小数，0.0 表示极不确定，1.0 表示完全确定
-- 仅输出置信度 ≥ 0.8 的命中
-- 未发现敏感信息则返回 []
+  - "text": 原文中需要脱敏的实际字符
+  - "label": 上述最匹配的敏感类型
+- 只返回敏感字符, 不要添加引号、括号、星号等额外符号.
+- 未发现敏感信息时返回 []
+
 待处理文本：
 {text}
 """

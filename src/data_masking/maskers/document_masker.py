@@ -248,8 +248,8 @@ class DocumentMasker:
 
             # 将LLM实体的位置映射回原始文本
             original_llm_entities = self._map_llm_entities_to_original(
-                # content, llm_input_content, llm_entities, regex_entities
-                content, llm_input_content, llm_entities, []
+                content, llm_input_content, llm_entities, regex_entities
+                # content, llm_input_content, llm_entities, []
             )
 
             # original_llm_entities = llm_entities
@@ -351,7 +351,25 @@ class DocumentMasker:
             if label == 'amount':
                 has_digit = any(ch.isdigit() for ch in text)
                 has_currency = any(ch in currency_symbols for ch in text)
-                if not (has_digit or has_currency):
+                chinese_numeric_chars = set("零壹贰叁肆伍陆柒捌玖拾佰仟万億亿兆角分厘毫元圆圓块塊整")
+                has_chinese_numeric = any(ch in chinese_numeric_chars for ch in text)
+                lower_text = text.lower()
+                currency_keywords = (
+                    "rmb", "renminbi", "usd", "sgd", "hkd", "cny", "aud", "cad", "eur",
+                    "gbp", "jpy", "myr", "thb", "inr", "idr", "vnd", "php", "dollars",
+                    "dollar", "yuan", "yen", "pounds", "euro", "ringgit"
+                )
+                english_number_words = {
+                    "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
+                    "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen",
+                    "seventeen", "eighteen", "nineteen", "twenty", "thirty", "forty", "fifty",
+                    "sixty", "seventy", "eighty", "ninety", "hundred", "thousand", "million",
+                    "billion", "trillion", "only", "and"
+                }
+                tokens = re.findall(r"[a-zA-Z]+", lower_text)
+                has_currency_keyword = any(keyword in lower_text for keyword in currency_keywords)
+                has_english_number_word = any(token in english_number_words for token in tokens)
+                if not (has_digit or has_currency or has_chinese_numeric or (has_currency_keyword and has_english_number_word)):
                     logger.debug(
                         "filter.entity.skipped",
                         extra={
